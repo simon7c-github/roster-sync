@@ -15,7 +15,7 @@ You do two one-time setups, about 15 minutes in total:
 2. Click **New repository**. Name it `roster-sync`, set it to **Public**, and tick **Add a README file**. Click **Create repository**.
    Free GitHub Pages needs a public repository. Only the app code goes here. Your roster files never do: they stay in your Drive and your browser.
 3. In the repository, click **Add file → Upload files**. Drag in every file from this folder:
-   `index.html`, `app.js`, `core.js`, `app.css`, `sw.js`, `manifest.webmanifest`, `icon.svg`.
+   `index.html`, `airports.js`, `app.js`, `core.js`, `app.css`, `sw.js`, `manifest.webmanifest`, `icon.svg`.
    Click **Commit changes**.
 4. Go to **Settings → Pages**. Under **Build and deployment**, set **Source** to **Deploy from a branch**, the branch to **main** and the folder to **/ (root)**. Click **Save**.
 5. After a minute the page shows your address, e.g. `https://YOURNAME.github.io/roster-sync/`. Keep it handy.

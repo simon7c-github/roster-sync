@@ -34,7 +34,10 @@
 
   /* ---------- settings (localStorage, best effort) ---------- */
   const DEFAULTS = { clientId: CFG.clientId || '', folder: '', months: 12, reminder: 120, calName: 'Qantas Roster', calId: '', staff: '', lastDrive: '',
-    mealRate: 50, mealCurrency: 'AUD', portRates: '', fx: '', miscSGD: 50, transportSGD: 25, mealsProvided: {} };
+    mealRate: 50, mealCurrency: 'AUD', portRates: '', fx: '', miscSGD: 50, transportSGD: 25, mealsProvided: {}, airportLinks: '' };
+  // "SYD = https://…" lines from Settings → { SYD: 'https://…' }
+  const airportOverrides = () => Object.fromEntries(String(settings.airportLinks || '').split(/\n|,(?=\s*[A-Za-z]{3}\s*=)/).map((l) => l.split(/=(.*)/s).map((x) => (x || '').trim()))
+    .filter(([k, v]) => /^[A-Za-z]{3}$/.test(k) && /^https:\/\/\S+$/.test(v)).map(([k, v]) => [k.toUpperCase(), v]));
   const allowCfg = () => ({
     mealRate: Number(settings.mealRate) || 0, mealCurrency: (settings.mealCurrency || 'AUD').toUpperCase(), fx: Number(settings.fx) || null,
     miscSGD: Number(settings.miscSGD) || 0, transportSGD: Number(settings.transportSGD) || 0, mealsProvided: settings.mealsProvided || {},
@@ -42,6 +45,23 @@
   });
   const settings = Object.assign({}, DEFAULTS, (() => { try { return JSON.parse(localStorage.getItem('rq.settings') || '{}'); } catch (e) { return {}; } })());
   const saveSettings = () => { try { localStorage.setItem('rq.settings', JSON.stringify(settings)); } catch (e) { /* storage blocked */ } };
+
+  /* ---------- appearance: System / Light / Dark (per device) ---------- */
+  const THEMES = [
+    ['system', 'System', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>'],
+    ['light', 'Light', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'],
+    ['dark', 'Dark', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>'],
+  ];
+  let theme = (() => { try { return localStorage.getItem('rq.theme') || 'system'; } catch (e) { return 'system'; } })();
+  function applyTheme() {
+    const root = document.documentElement;
+    if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme); else root.removeAttribute('data-theme');
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', getComputedStyle(document.body).getPropertyValue('--surface').trim() || '#ffffff');
+    const sw = document.getElementById('theme-switch');
+    if (sw) sw.innerHTML = THEMES.map(([v, l, i]) => `<button type="button" role="radio" aria-checked="${theme === v}" data-theme-set="${v}" title="${l}">${i}<span>${l}</span></button>`).join('');
+  }
+  function setTheme(v) { theme = v; try { localStorage.setItem('rq.theme', v); } catch (e) { /* storage blocked */ } applyTheme(); if (S.view === 'settings') render(); }
 
   /* ---------- file cache (IndexedDB, falls back to memory) ---------- */
   const store = (() => {
@@ -64,7 +84,7 @@
   /* ---------- state ---------- */
   const S = {
     view: 'roster', files: [], rosters: [], errors: [], periods: [], staffList: [],
-    periodKey: null, exportIdx: null, date: null, openRow: null, cmp: null,
+    periodKey: null, exportIdx: null, date: null, openRow: null, cmp: null, sheet: false,
     token: null, tokenExp: 0, gis: null, busy: '', plan: null, progress: 0, confirmClear: false, drag: false,
   };
 
@@ -219,6 +239,7 @@
     roster: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>',
     changes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>',
     history: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    rules: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
     sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4"/></svg>',
     pay: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M16 15h2"/></svg>',
     settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
@@ -234,11 +255,13 @@
     if (PREVIEW) { pill.className = 'pill warn'; pill.innerHTML = '<span class="dot"></span>Preview · sample exports'; }
     else if (S.token) { pill.className = 'pill ok'; pill.innerHTML = '<span class="dot"></span>Google connected'; }
     else { pill.className = 'pill'; pill.innerHTML = '<span class="dot"></span>Not connected'; }
-    $('#tabs').innerHTML = [['roster', 'Roster'], ['changes', 'Changes'], ['history', 'History'], ['pay', 'Allowances'], ['sync', 'Sync'], ['settings', 'Settings']].map(([v, l]) => {
+    const ruleFails = p ? p.latest.checks.filter((c) => !c.ok).length : 0;
+    $('#tabs').innerHTML = [['roster', 'Roster'], ['changes', 'Changes'], ['history', 'History'], ['pay', 'Allowances'], ['rules', 'Rules'], ['sync', 'Sync'], ['settings', 'Settings']].map(([v, l]) => {
       const n = v === 'changes' && latestDiff ? latestDiff.trips.length + latestDiff.header.length : 0;
-      return `<button role="tab" data-view="${v}" aria-selected="${S.view === v}">${ICONS[v]}<span>${l}</span>${n ? `<span class="count">${n}</span>` : ''}</button>`;
+      const warn = v === 'rules' && ruleFails;
+      return `<button role="tab" data-view="${v}" aria-selected="${S.view === v}" class="${warn ? 'tab-warn' : ''}" ${warn ? `aria-label="Rules, ${ruleFails} warning${ruleFails > 1 ? 's' : ''}"` : ''}>${ICONS[v]}<span>${l}</span>${n ? `<span class="count">${n}</span>` : ''}${warn ? `<span class="count warn">${ruleFails}</span>` : ''}</button>`;
     }).join('');
-    const views = { roster: viewRoster, changes: viewChanges, history: viewHistory, pay: viewPay, sync: viewSync, settings: viewSettings };
+    const views = { roster: viewRoster, changes: viewChanges, history: viewHistory, pay: viewPay, rules: viewRules, sync: viewSync, settings: viewSettings };
     $('#view').innerHTML = views[S.view]();
   }
   function renderProgress() { const b = $('#prog i'); if (b && S.plan && S.plan.total) b.style.width = `${(100 * S.progress) / S.plan.total}%`; const t = $('#prog-label'); if (t) t.textContent = S.busy; }
@@ -298,11 +321,56 @@
     return `<p class="today-note">Today, ${esc(fmtDate(t))}, is ${esc(where)}.${other ? ` <button class="btn small" data-act="today">Go to BP ${esc(other.bidPeriod)}</button>` : ' No loaded bid period covers today.'}</p>`;
   }
 
-  function checksHtml(r) {
-    const bad = r.checks.filter((c) => !c.ok);
-    return `<details class="checks ${bad.length ? 'has-warn' : ''}" ${bad.length ? 'open' : ''}><summary><span class="label">Rule checks</span> ${bad.length ? `<span class="tag chg-removed">${bad.length} warning${bad.length > 1 ? 's' : ''}</span>` : `<span class="tag chg-added">All ${r.checks.length} passed</span>`}</summary>
-      <ul>${r.checks.map((c) => `<li class="${c.ok ? 'ok' : 'warn'}"><b>${esc(c.rule)}</b> ${esc(c.text)}</li>`).join('')}</ul>
-      <p class="note">Advisory only, based on planned times in the export and the corporate rostering document.</p></details>`;
+  const RULE_INFO = {
+    xdays: 'At least 16 days off (X or RX) per 56-day roster period, scaled for shorter periods.',
+    duty: 'Each duty, report to sign-off, within the planned limit for its type: single sector 24:00, multi-sector 18:00, operate-to-deadhead 26:00, deadhead-to-operate 18:00, pure deadhead 26:00.',
+    rest: 'After each pattern ending in Singapore, rest before the next pattern or standby: 12:00 after a duty up to 14:00 or a deadhead, 16:00 after 14:01–18:00, 22:00 after more than 18:00. Duty length is the last duty back into Singapore.',
+  };
+  function viewRules() {
+    const p = period(); if (!p) return banners() + emptyState();
+    const r = p.latest, bad = r.checks.filter((c) => !c.ok);
+    let html = banners() + periodPicker(p, false);
+    html += `<p class="note" style="margin:-4px 0 12px">Advisory checks of the latest export (${esc(fmtExport(r.exportedAt))}) against the corporate rostering document, using planned times. They never block a calendar sync.</p>`;
+    html += `<div class="summary-line">${bad.length ? `<span class="tag chg-removed">${bad.length} warning${bad.length > 1 ? 's' : ''}</span>` : `<span class="tag chg-added">All ${r.checks.length} checks passed</span>`}</div><div class="cards">`;
+    r.checks.forEach((c) => {
+      html += `<div class="card rule ${c.ok ? 'chg-added' : 'chg-removed'}"><div class="card-head"><span class="tag">${c.ok ? 'Passed' : 'Warning'}</span><h3>${esc(c.rule)}</h3></div><p class="rule-text">${esc(c.text)}</p><p class="note">${esc(RULE_INFO[c.id] || '')}</p></div>`;
+    });
+    return html + '</div>';
+  }
+
+  function linksHtml(s) {
+    const L = C.flightLinks(s, airportOverrides());
+    return `<div class="flinks" aria-label="Live flight information for ${esc(s.flight)}">${L.map((l) => `<a class="flink ${l.source === 'fallback' ? 'fallback' : ''}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" ${l.note ? `title="${esc(l.note)}"` : ''}>${esc(l.label)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></a>`).join('')}</div>`;
+  }
+  const relDays = (fromIso, toIso) => { const n = Math.round((Date.parse(toIso) - Date.parse(fromIso)) / 86400000); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; };
+  function nextDutyCard() {
+    const rosters = S.periods.map((p) => p.latest); if (!rosters.length) return '';
+    const now = Date.now(), nd = C.nextDuty(rosters, now);
+    const t = nd.today;
+    let todayLine = '';
+    if (t && t.day) { const info = t.day.info; todayLine = `<b>${esc(t.day.code)}</b> ${esc(info ? info.label : t.day.kind === 'trip' ? `on trip ${t.day.code}` : '')}${t.day.reserve ? ` · reserve block day ${t.day.reserve.n}/${t.day.reserve.of}` : ''}`; }
+    else if (t) todayLine = 'Not in a loaded bid period';
+    const d = nd.current || nd.next;
+    let body = '';
+    if (!d) body = '<p class="muted">No further duties in the loaded exports.</p>';
+    else if (d.type === 'trip') {
+      const tr = d.trip, r = d.roster, startIso = C.dateAt(d.startMs, r.baseOff);
+      const flights = tr.sectors.filter((s) => s.signOffMs >= now).slice(0, 1);
+      const later = tr.sectors.filter((s) => s.signOffMs >= now).slice(1);
+      body = `<div class="nd-head"><span class="nd-code k-trip">${esc(tr.pattern)}</span><span>${nd.current ? 'On duty now' : `Reports ${esc(relDays(t ? t.date : startIso, startIso))}`} · ${esc(fmtDate(startIso))}</span>
+        <button class="btn small" data-goto="${tr.startDate}">Show on roster</button></div>
+        <div class="nd-flights">${flights.map((s) => `<div class="nd-flight"><div class="nd-route"><b>${esc(s.flight)}</b> ${esc(s.from)}→${esc(s.to)}${s.positioning ? ' <span class="pflag">Positioning</span>' : ''}</div>
+          <div class="nd-times"><span><span class="label">Report</span><b>${esc(devDay.format(s.reportMs))} ${esc(hm(s.reportMs))}</b></span><span><span class="label">Departs</span><b>${esc(hm(s.depMs))}</b></span><span><span class="label">Arrives</span><b>${esc(hm(s.arrMs))}</b></span><span><span class="label">Sign-off</span><b>${esc(hm(s.signOffMs))}</b></span></div>
+          ${linksHtml(s)}</div>`).join('')}</div>
+        ${later.length ? `<p class="nd-later">Then ${later.map((s) => `<b>${esc(s.flight)}</b> ${esc(s.from)}→${esc(s.to)} ${esc(devDay.format(s.reportMs))}, report ${esc(hm(s.reportMs))}`).join(' · ')}</p>` : ''}
+        <p class="note" style="margin:0">Times in your device's time zone. Airport and SIN times are in the flight details.</p>`;
+    } else {
+      const sb = d.standby, r = d.roster;
+      body = `<div class="nd-head"><span class="nd-code k-standby">${esc(sb.code)}</span><span>${nd.current ? 'On standby now' : `Standby ${esc(relDays(t ? t.date : sb.date, sb.date))}`} · ${esc(fmtDate(sb.date))}</span><button class="btn small" data-goto="${sb.date}">Show on roster</button></div>
+        <dl class="kv nd-kv"><dt>Starts</dt><dd>${when(sb.startMs, sb.off, sb.port, r.baseOff, r.base, true)}</dd><dt>Ends</dt><dd>${when(sb.endMs, sb.off, sb.port, r.baseOff, r.base, true)}</dd></dl>`;
+    }
+    return `<section class="next-duty" aria-label="Today and next duty"><div class="nd-today"><span class="label">Today · ${esc(t ? fmtDate(t.date) : '')}</span><span>${todayLine}</span></div>
+      <div class="nd-main"><span class="label">${nd.current ? 'Current duty' : 'Next duty'}</span>${body}</div></section>`;
   }
 
   function viewRoster() {
@@ -316,10 +384,9 @@
     const hdrChange = (k) => diff && diff.header.find((h) => h.label.toLowerCase().startsWith(k));
     const stat = (label, val, ch) => `<div class="stat"><span class="label">${label}</span><b>${esc(val)}${ch ? `<span class="was">${esc(ch.from)}</span>` : ''}</b></div>`;
     const counts = {}; r.days.forEach((d) => { counts[d.kind] = (counts[d.kind] || 0) + 1; });
-    let html = banners() + periodPicker(p, true, true);
+    let html = banners() + nextDutyCard() + periodPicker(p, true, true);
     html += `<div class="stats">${stat('Dates', `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`)}${stat('Planned', r.header.planned || '—', hdrChange('planned'))}${stat('Trip credit', C.minToHhmm(credit))}${stat('Trips', String(r.trips.length))}${stat('Available days', String(counts.available || 0))}${stat('Standby duties', String(counts.standby || 0))}${stat('Days off', String(counts.off || 0))}${counts.leave ? stat('Leave days', String(counts.leave)) : ''}${stat('Exported', fmtExport(r.exportedAt))}</div>`;
     html += todayNote(p);
-    html += checksHtml(r);
     const z = devZone(Date.now());
     html += `<p class="note tz-note">Times are in your device's time zone${z ? ` (${esc(z)})` : ''}.${onBase(Date.now(), r.baseOff) ? '' : ` Roster days are ${esc(r.base)} dates; ${esc(r.base)} times are shown alongside in flight details.`}${diff ? ` Dashed outlines show what changed since the ${esc(fmtExport(prev.exportedAt))} export.` : ''}</p>`;
     // grid: one block per calendar month
@@ -349,6 +416,16 @@
     if (wk) ag += '</div>';
     html += `<div class="roster-wrap"><div style="min-width:0"><div class="grid-wrap">${grid}${legend()}</div><div class="agenda">${ag}${legend()}</div></div>
       <aside class="detail side">${detail(p, r, diff, S.date)}</aside></div>`;
+    if (S.sheet) {
+      const k = r.days.findIndex((x) => x.date === S.date);
+      html += `<div class="sheet" id="sheet" role="dialog" aria-label="Details for ${esc(fmtDate(S.date, 'long'))}">
+        <div class="sheet-bar" id="sheet-bar"><span class="grip" aria-hidden="true"></span>
+          <button class="icon-btn" data-act="sheet-prev" ${k <= 0 ? 'disabled' : ''} aria-label="Previous day"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <span class="sheet-title">${esc(fmtDate(S.date, 'long'))}</span>
+          <button class="icon-btn" data-act="sheet-next" ${k >= r.days.length - 1 ? 'disabled' : ''} aria-label="Next day"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button class="icon-btn" data-act="sheet-close" aria-label="Close details"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></div>
+        <div class="sheet-body">${detail(p, r, diff, S.date)}</div></div>`;
+    }
     return html;
   }
   const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -385,7 +462,7 @@
       return `<div class="sec ${s.depDate === date || s.arrDate === date ? 'on-day' : ''}"><span><span class="fl">${fl ? `<span class="del">${esc(fl.from)}</span> ` : ''}${esc(s.flight)}</span>${s.positioning ? '<span class="pflag" title="Positioning (paxing)">Positioning</span>' : ''}</span><span class="rt">${esc(s.from)}→${esc(s.to)}</span>
         <dl class="kv sec-kv">${row('Report', s.reportMs, s.depOff, s.from, `${s.flight} report`)}${row('Departs', s.depMs, s.depOff, s.from, `${s.flight} departs`)}${row('Arrives', s.arrMs, s.arrOff, s.to, `${s.flight} arrives`)}${row('Sign-off', s.signOffMs, s.arrOff, s.to)}
         ${s.dutyHours ? `<dt>Duty</dt><dd>${esc(s.dutyHours)}</dd>` : ''}</dl>
-        ${s.layoverMin != null ? `<span class="layover">${esc(s.to)} layover ${esc(C.minToHhmm(s.layoverMin))}</span>` : ''}</div>`;
+        ${s.layoverMin != null ? `<span class="layover">${esc(s.to)} layover ${esc(C.minToHhmm(s.layoverMin))}</span>` : ''}${linksHtml(s)}</div>`;
     }).join('') + '</div>';
     h += resLine;
     return h;
@@ -524,9 +601,19 @@
     return `<div class="evlist">${items.sort((a, b) => sk(a.e).localeCompare(sk(b.e))).map(({ e, op }) => `<div class="ev ${op ? 'chg-' + op : ''}"><i class="sw k-${kind(e)}"></i><span class="when">${esc(when(e))}</span><span class="t">${esc(e.summary)}</span><span class="op">${op ? TAG_TEXT[op] : ''}</span></div>`).join('')}</div>`;
   }
 
+  function airportTable() {
+    const p = period(); if (!p) return '';
+    const own = airportOverrides(), db = C.airports();
+    const ports = [...new Set([].concat(...p.latest.trips.map((t) => t.sectors.map((s) => [s.from, s.to]))).flat())].sort();
+    const src = (c) => (own[c] ? 'Your link' : db[c] && db[c].url ? 'Built-in' : 'Flightradar24 fallback');
+    return `<p class="label" style="margin:4px 0 0">Airports in BP ${esc(p.bidPeriod)}</p><div class="scroll-x"><table class="ptab"><tbody>${ports.map((c) => `<tr><td class="mono">${esc(c)}</td><td>${esc(db[c] ? db[c].city : 'Not in built-in list')}</td><td>${esc(src(c))}</td></tr>`).join('')}</tbody></table></div>
+      <p class="hint">Built-in list: ${Object.keys(db).length} Qantas destinations, links checked ${esc(window.RosterAirports ? window.RosterAirports.CHECKED : '')}.</p>`;
+  }
+
   function viewSettings() {
     const m = Number(settings.months);
-    return banners() + `<div class="panels two"><section class="panel"><h3>Coverage and calendar</h3><div class="form">
+    return banners() + `<div class="panels two"><section class="panel"><h3>Appearance</h3><div class="form"><div class="field"><label class="label" for="set-theme">Theme</label><select id="set-theme">${THEMES.map(([v, l]) => `<option value="${v}" ${theme === v ? 'selected' : ''}>${l}${v === 'system' ? ' (follow this device)' : ''}</option>`).join('')}</select><p class="hint">Remembered on this device. Also in the header.</p></div></div></section>
+    <section class="panel"><h3>Coverage and calendar</h3><div class="form">
       <div class="field"><label class="label" for="set-months">Bid periods to show</label><div class="range-row"><input type="range" id="set-months" min="1" max="12" value="${m}"><span class="mono" id="months-label">${m} month${m > 1 ? 's' : ''}</span></div><p class="hint">Bid periods that started within this many months back, plus all future ones.</p></div>
       <div class="field"><label class="label" for="set-reminder">Reminder before report time</label><select id="set-reminder">${[['-1', 'No reminder'], ['0', 'At report time'], ['30', '30 minutes'], ['60', '1 hour'], ['90', '1½ hours'], ['120', '2 hours'], ['180', '3 hours']].map(([v, l]) => `<option value="${v}" ${String(settings.reminder) === v ? 'selected' : ''}>${l}</option>`).join('')}</select><p class="hint">Before each flight's report time and each standby start.</p></div>
       <div class="field"><label class="label" for="set-cal">Calendar name</label><input type="text" id="set-cal" value="${esc(settings.calName)}" autocomplete="off"><p class="hint">A separate calendar the app creates and owns. Your other calendars are never touched.</p></div>
@@ -542,6 +629,10 @@
       <div class="field"><label class="label" for="set-misc">Miscellaneous allowance per bid period (SGD)</label><input type="number" id="set-misc" min="0" step="0.01" value="${esc(settings.miscSGD)}" inputmode="decimal"></div>
       <div class="field"><label class="label" for="set-transport">Transport allowance per qualifying sign-on/off (SGD)</label><input type="number" id="set-transport" min="0" step="0.01" value="${esc(settings.transportSGD)}" inputmode="decimal"></div>
     </div></section>
+    <section class="panel"><h3>Airport links</h3><div class="form">
+      <div class="field"><label class="label" for="set-airports">Your airport links (optional)</label><textarea id="set-airports" rows="4" placeholder="SFO = https://…&#10;NOU = https://…" spellcheck="false">${esc(settings.airportLinks)}</textarea>
+      <p class="hint">One per line, as airport code = link. These replace the built-in link for that airport. Airports without a link open their Flightradar24 board.</p></div>
+      ${airportTable()}</div></section>
     <section class="panel"><h3>Data on this device</h3><p class="muted">${S.files.length} export file${S.files.length === 1 ? '' : 's'} cached in this browser. Nothing is sent anywhere except Google.</p>
       ${S.confirmClear ? `<div class="confirm"><span>Remove all cached exports from this device?</span><button class="btn danger small" data-act="clear-yes">Remove</button><button class="btn small" data-act="clear-no">Cancel</button></div>` : '<div class="actions"><button class="btn danger" data-act="clear">Clear cached exports</button></div>'}
     </section></div>`;
@@ -553,9 +644,10 @@
   const fail = (e) => { S.busy = ''; render(); toast(e.message || String(e)); };
 
   document.addEventListener('click', (ev) => {
+    const th = ev.target.closest('[data-theme-set]'); if (th) { setTheme(th.dataset.themeSet); return; }
     const b = ev.target.closest('[data-view],[data-date],[data-row],[data-act],[data-goto],[data-hist],[data-asof]'); if (!b) return;
-    if (b.dataset.view) { S.view = b.dataset.view; render(); window.scrollTo(0, 0); return; }
-    if (b.dataset.date) { S.date = b.dataset.date; render(); return; }
+    if (b.dataset.view) { S.view = b.dataset.view; S.sheet = false; render(); window.scrollTo(0, 0); return; }
+    if (b.dataset.date) { S.date = b.dataset.date; S.sheet = true; render(); return; }
     if (b.dataset.row) { S.openRow = S.openRow === b.dataset.row ? null : b.dataset.row; render(); return; }
     if (b.dataset.goto) { S.exportIdx = null; S.date = b.dataset.goto; S.openRow = b.dataset.goto; S.view = 'roster'; render(); return; }
     if (b.dataset.hist || b.dataset.asof) {
@@ -576,6 +668,8 @@
       if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
     }
+    if (act === 'sheet-close') { S.sheet = false; render(); return; }
+    if (act === 'sheet-prev' || act === 'sheet-next') { const p = period(); const r = p.exports[expIdx(p)]; const k = r.days.findIndex((x) => x.date === S.date) + (act === 'sheet-next' ? 1 : -1); if (r.days[k]) { S.date = r.days[k].date; render(); } return; }
     if (act === 'clear') { S.confirmClear = true; render(); }
     if (act === 'clear-no') { S.confirmClear = false; render(); }
     if (act === 'clear-yes') { store.clear().then(() => { S.files = S.files.filter((f) => f.source === 'sample'); S.confirmClear = false; rebuild(); render(); toast('Cached exports removed.'); }); }
@@ -594,6 +688,8 @@
     if (el.id === 'set-client') { settings.clientId = el.value.trim(); saveSettings(); if (settings.clientId) loadGis().catch(() => {}); toast('Client ID saved.'); }
     if (el.id === 'set-folder') { settings.folder = el.value.trim(); saveSettings(); toast('Drive folder saved.'); }
     if (el.id === 'pick-files') ingest([...el.files]);
+    if (el.id === 'set-theme') setTheme(el.value);
+    if (el.id === 'set-airports') { settings.airportLinks = el.value; saveSettings(); render(); toast('Airport links saved.'); }
     const num = { 'set-meal': 'mealRate', 'set-fx': 'fx', 'set-misc': 'miscSGD', 'set-transport': 'transportSGD' }[el.id];
     if (num) { settings[num] = el.value === '' ? (num === 'fx' ? '' : DEFAULTS[num]) : Number(el.value); saveSettings(); toast('Saved.'); }
     if (el.id === 'set-mealcur') { settings.mealCurrency = (el.value.trim() || 'AUD').toUpperCase().slice(0, 3); saveSettings(); render(); }
@@ -610,11 +706,18 @@
     toast(`${r.added} added${r.dup ? `, ${r.dup} already loaded` : ''}${r.bad ? `, ${r.bad} not WebCIS rosters` : ''}.`);
   }
 
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S.sheet) { S.sheet = false; render(); } });
+  let swipeY = null;
+  document.addEventListener('touchstart', (ev) => { const bar = ev.target.closest('#sheet-bar'); swipeY = bar ? ev.touches[0].clientY : null; }, { passive: true });
+  document.addEventListener('touchmove', (ev) => { if (swipeY == null) return; const dy = Math.max(0, ev.touches[0].clientY - swipeY); const sh = $('#sheet'); if (sh) sh.style.transform = `translateY(${dy}px)`; }, { passive: true });
+  document.addEventListener('touchend', (ev) => { if (swipeY == null) return; const dy = ev.changedTouches[0].clientY - swipeY; swipeY = null; const sh = $('#sheet'); if (dy > 80) { S.sheet = false; render(); } else if (sh) sh.style.transform = ''; });
+
   /* ---------- start ---------- */
   (async function start() {
     try { S.files = (await store.all()) || []; } catch (e) { S.files = []; }
     if (CFG.samples && CFG.samples.length) await addFiles(CFG.samples, 'sample');
-    rebuild(); render();
+    applyTheme(); rebuild(); render();
+    try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme); } catch (e) { /* old browsers */ }
     if (!PREVIEW && settings.clientId) loadGis().catch(() => {});
     if (!PREVIEW && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   })();

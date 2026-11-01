@@ -556,6 +556,56 @@
     return { items, totals, combinedSGD };
   }
 
+  /* ---------- flight links (v0.3) ---------- */
+  // No free live-times feed exists, so each flight gets links to where live times are published.
+  const airportsDb = () => {
+    if (root.RosterAirports) return root.RosterAirports.AIRPORTS;
+    try { return require('./airports.js').AIRPORTS; } catch (e) { return {}; }
+  };
+  const QANTAS_STATUS = 'https://www.qantas.com/sg/en/travel-info/flight-status.html';
+  const fr24Board = (iata, dir) => `https://www.flightradar24.com/data/airports/${iata.toLowerCase()}/${dir}`;
+  // Link to an airport's own flight page: the user's own link (Settings) first, then the built-in list,
+  // then Flightradar24's board for that airport.
+  function airportLink(iata, dir, overrides) {
+    const own = overrides && overrides[iata];
+    if (own) return { url: own, source: 'yours' };
+    const a = airportsDb()[iata];
+    const u = a && ((dir === 'departures' ? a.dep : a.arr) || a.url);
+    if (u) return { url: u, source: 'built-in' };
+    return { url: fr24Board(iata, dir), source: 'fallback' };
+  }
+  function flightLinks(sector, overrides) {
+    const qf = /^QF/.test(sector.flight);
+    const name = (iata) => { const a = airportsDb()[iata]; return a ? a.city.replace(/ \(.*\)$/, '') : iata; };
+    const dep = airportLink(sector.from, 'departures', overrides), arr = airportLink(sector.to, 'arrivals', overrides);
+    return [
+      qf ? { id: 'qantas', label: 'Qantas flight status', url: QANTAS_STATUS, note: `Enter ${sector.flight} on the Qantas page` } : null,
+      { id: 'dep', label: `${name(sector.from)} departures`, url: dep.url, source: dep.source, note: dep.source === 'fallback' ? `Flightradar24 board (no ${sector.from} airport link yet)` : '' },
+      { id: 'arr', label: `${name(sector.to)} arrivals`, url: arr.url, source: arr.source, note: arr.source === 'fallback' ? `Flightradar24 board (no ${sector.to} airport link yet)` : '' },
+      { id: 'fr24', label: `${sector.flight} on Flightradar24`, url: `https://www.flightradar24.com/data/flights/${sector.flight.toLowerCase()}` },
+    ].filter(Boolean);
+  }
+
+  /* ---------- today and next duty (v0.3) ---------- */
+  // rosters: latest export of each bid period. Returns today's roster day (SIN date) and the duty in
+  // progress or the next one: a trip (report → sign-off) or a timed standby.
+  function nextDuty(rosters, nowMs) {
+    const duties = [];
+    let today = null;
+    rosters.forEach((r) => {
+      const t = dateAt(nowMs, r.baseOff);
+      const d = r.days.find((x) => x.date === t);
+      if (d) today = { date: t, day: d, roster: r };
+      r.trips.forEach((trip) => duties.push({ type: 'trip', startMs: trip.reportMs, endMs: trip.signOffMs, trip, roster: r }));
+      r.standbys.forEach((sb) => duties.push({ type: 'standby', startMs: sb.startMs, endMs: sb.endMs, standby: sb, day: r.days.find((x) => x.date === sb.date), roster: r }));
+    });
+    duties.sort((a, b) => a.startMs - b.startMs);
+    const current = duties.find((x) => x.startMs <= nowMs && x.endMs >= nowMs) || null;
+    const next = duties.find((x) => x.startMs > nowMs) || null;
+    if (!today && rosters.length) today = { date: dateAt(nowMs, rosters[0].baseOff), day: null, roster: null };
+    return { today, current, next };
+  }
+
   // Desired events vs events already in the calendar (only ones this app created).
   function syncPlan(desired, existing) {
     const ex = new Map(existing.map((e) => [e.id, e]));
@@ -572,6 +622,7 @@
   }
 
   const api = { parseRoster, compareRosters, buildLibrary, eventPlan, syncPlan, checkRules, dutiesOf, allowances, mealAmount, payDateFor,
+    flightLinks, airportLink, nextDuty, airports: airportsDb, QANTAS_STATUS,
     DAY_CODES, KIND_COLOR, KIND_LABEL, codeInfo, COLOR, ALLOWANCE_DEFAULTS, fmtClock, clockAt, dateAt, addDays, dowOf, DOW_NAMES, hhmmToMin, minToHhmm, hashStr };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.RosterCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

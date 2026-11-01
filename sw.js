@@ -1,6 +1,6 @@
 /* Offline app shell. Google APIs are never cached. */
-const CACHE = 'roster-sync-v2';
-const SHELL = ['./', 'index.html', 'core.js', 'app.js', 'app.css', 'icon.svg', 'manifest.webmanifest'];
+const CACHE = 'roster-sync-v3';
+const SHELL = ['./', 'index.html', 'airports.js', 'core.js', 'app.js', 'app.css', 'icon.svg', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
