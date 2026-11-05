@@ -562,7 +562,33 @@
     if (root.RosterAirports) return root.RosterAirports.AIRPORTS;
     try { return require('./airports.js').AIRPORTS; } catch (e) { return {}; }
   };
-  const QANTAS_STATUS = 'https://www.qantas.com/sg/en/travel-info/flight-status.html';
+  // Flight status: FlightStats has a link straight to one flight on a date (local departure date), and
+  // Simon finds it more up to date than Qantas's own page, which has no per-flight link.
+  function flightStatsUrl(flight, date) {
+    const m = /^([A-Z0-9]{2})0*(\d+)[A-Z]?$/.exec(String(flight).toUpperCase());
+    if (!m) return 'https://www.flightstats.com/v2/flight-tracker/search';
+    const [y, mo, d] = String(date).split('-').map(Number);
+    return `https://www.flightstats.com/v2/flight-tracker/${m[1]}/${m[2]}` + (y ? `?year=${y}&month=${mo}&date=${d}` : '');
+  }
+  // Where a flight stands, from its planned times (no live data): before departure, in the air,
+  // arrived (until the end of the arrival day on this device), or past.
+  function flightPhase(sector, nowMs) {
+    const now = nowMs == null ? Date.now() : nowMs;
+    if (now < sector.depMs) return 'before';
+    if (now < sector.arrMs) return 'air';
+    const end = new Date(sector.arrMs); end.setHours(24, 0, 0, 0);
+    return now < end.getTime() ? 'arrived' : 'past';
+  }
+  const LINK_ORDER = {
+    before: ['fr24', 'seat', 'status', 'dep', 'arr'],   // crew prep: aircraft and seat map first
+    air: ['status', 'arr', 'fr24', 'seat'],
+    arrived: ['status', 'arr', 'fr24', 'seat'],
+    past: ['status', 'fr24', 'seat'],
+  };
+  // aeroLOPA's free flight search picks the cabin version and registration itself, but has no link that
+  // carries the flight and date (its results link holds a one-off lookup id), so the app copies the flight
+  // number and opens the search page.
+  const AEROLOPA = 'https://www.aerolopa.com/';
   const fr24Board = (iata, dir) => `https://www.flightradar24.com/data/airports/${iata.toLowerCase()}/${dir}`;
   // Link to an airport's own flight page: the user's own link (Settings) first, then the built-in list,
   // then Flightradar24's board for that airport.
@@ -574,16 +600,18 @@
     if (u) return { url: u, source: 'built-in' };
     return { url: fr24Board(iata, dir), source: 'fallback' };
   }
-  function flightLinks(sector, overrides) {
-    const qf = /^QF/.test(sector.flight);
+  function flightLinks(sector, overrides, nowMs) {
     const name = (iata) => { const a = airportsDb()[iata]; return a ? a.city.replace(/ \(.*\)$/, '') : iata; };
     const dep = airportLink(sector.from, 'departures', overrides), arr = airportLink(sector.to, 'arrivals', overrides);
-    return [
-      qf ? { id: 'qantas', label: 'Qantas flight status', url: QANTAS_STATUS, note: `Enter ${sector.flight} on the Qantas page` } : null,
+    const all = [
+      { id: 'status', label: 'Flight status', url: flightStatsUrl(sector.flight, sector.depDate), note: `${sector.flight} on FlightStats` },
       { id: 'dep', label: `${name(sector.from)} departures`, url: dep.url, source: dep.source, note: dep.source === 'fallback' ? `Flightradar24 board (no ${sector.from} airport link yet)` : '' },
       { id: 'arr', label: `${name(sector.to)} arrivals`, url: arr.url, source: arr.source, note: arr.source === 'fallback' ? `Flightradar24 board (no ${sector.to} airport link yet)` : '' },
       { id: 'fr24', label: `${sector.flight} on Flightradar24`, url: `https://www.flightradar24.com/data/flights/${sector.flight.toLowerCase()}` },
-    ].filter(Boolean);
+      { id: 'seat', label: 'Seat map', url: AEROLOPA, copy: sector.flight, date: sector.depDate, note: `Copies ${sector.flight}: paste it on aeroLOPA and pick the departure date` },
+    ];
+    const order = LINK_ORDER[flightPhase(sector, nowMs)];
+    return order.map((id) => all.find((l) => l.id === id));
   }
 
   /* ---------- today and next duty (v0.3) ---------- */
@@ -622,7 +650,7 @@
   }
 
   const api = { parseRoster, compareRosters, buildLibrary, eventPlan, syncPlan, checkRules, dutiesOf, allowances, mealAmount, payDateFor,
-    flightLinks, airportLink, nextDuty, airports: airportsDb, QANTAS_STATUS,
+    flightLinks, airportLink, nextDuty, airports: airportsDb, AEROLOPA, flightStatsUrl, flightPhase,
     DAY_CODES, KIND_COLOR, KIND_LABEL, codeInfo, COLOR, ALLOWANCE_DEFAULTS, fmtClock, clockAt, dateAt, addDays, dowOf, DOW_NAMES, hhmmToMin, minToHhmm, hashStr };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.RosterCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

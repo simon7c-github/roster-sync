@@ -339,8 +339,8 @@
   }
 
   function linksHtml(s) {
-    const L = C.flightLinks(s, airportOverrides());
-    return `<div class="flinks" aria-label="Live flight information for ${esc(s.flight)}">${L.map((l) => `<a class="flink ${l.source === 'fallback' ? 'fallback' : ''}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" ${l.note ? `title="${esc(l.note)}"` : ''}>${esc(l.label)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></a>`).join('')}</div>`;
+    const L = C.flightLinks(s, airportOverrides(), Date.now());
+    return `<div class="flinks" aria-label="Live flight information for ${esc(s.flight)}">${L.map((l) => `<a class="flink ${l.source === 'fallback' ? 'fallback' : ''}${l.copy ? ' seat' : ''}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" ${l.note ? `title="${esc(l.note)}"` : ''}${l.copy ? ` data-copy="${esc(l.copy)}" data-fdate="${esc(l.date || '')}"` : ''}>${esc(l.label)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></a>`).join('')}</div>`;
   }
   const relDays = (fromIso, toIso) => { const n = Math.round((Date.parse(toIso) - Date.parse(fromIso)) / 86400000); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; };
   function nextDutyCard() {
@@ -639,12 +639,29 @@
   }
 
   /* ---------- events ---------- */
+  // Seat map: copy the flight number (the link itself opens aeroLOPA's search in a new tab).
+  function copyText(t) {
+    try { if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t); } catch (e) { /* fall through */ }
+    return new Promise((res, rej) => {
+      const ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); const ok = document.execCommand && document.execCommand('copy'); ta.remove(); ok ? res() : rej(new Error('copy'));
+    });
+  }
+  function copyFlight(flight, date) {
+    const when = date ? ` and pick ${fmtDate(date)} (local departure date)` : '';
+    const tip = ' Cabin is surest within an hour of departure, once the aircraft is assigned.';
+    Promise.resolve().then(() => copyText(flight))
+      .then(() => toast(`${flight} copied. Paste it on aeroLOPA${when}.${tip}`), () => toast(`Enter ${flight} on aeroLOPA${when}.${tip}`));
+  }
   let toastTimer;
-  function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4500); }
+  function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, msg.length > 90 ? 8000 : 4500); }
   const fail = (e) => { S.busy = ''; render(); toast(e.message || String(e)); };
 
+  // Link order depends on where each flight stands now, so refresh it when the app comes back into view.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') render(); });
   document.addEventListener('click', (ev) => {
     const th = ev.target.closest('[data-theme-set]'); if (th) { setTheme(th.dataset.themeSet); return; }
+    const cp = ev.target.closest('a[data-copy]'); if (cp) { copyFlight(cp.dataset.copy, cp.dataset.fdate); return; }
     const b = ev.target.closest('[data-view],[data-date],[data-row],[data-act],[data-goto],[data-hist],[data-asof]'); if (!b) return;
     if (b.dataset.view) { S.view = b.dataset.view; S.sheet = false; render(); window.scrollTo(0, 0); return; }
     if (b.dataset.date) { S.date = b.dataset.date; S.sheet = true; render(); return; }
