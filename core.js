@@ -269,11 +269,21 @@
     if (last.to === r.base && trip.signOffMs !== last.signOffMs) warnings.push(`${trip.pattern}: roster sign-off ${fmtClock(trip.end)} differs from ${last.flight} sign-off.`);
   }
 
+  // Label for one day of a trip, by local dates at each airport.
+  // - No departure that day: "<port> layover" (the port of the last arrival).
+  // - Departures that day: the route, e.g. "SYD→AKL". A positioning (paxing) leg has "(P)" after its
+  //   destination. If the day starts at an outport, i.e. the previous sector landed on an earlier
+  //   date, the route is prefixed "<port> layover · " so an overnight layover between two flying
+  //   days still shows (TEI08 on 12 Nov: "AKL layover · AKL→SYD (P)").
   function dayLabel(trip, date) {
     const deps = trip.sectors.filter((s) => s.depDate === date);
-    if (deps.length) return [deps[0].from].concat(deps.map((s) => s.to)).join('→');
-    const prior = trip.sectors.filter((s) => s.arrDate <= date).pop();
-    return prior ? `${prior.to} layover` : '';
+    if (!deps.length) {
+      const prior = trip.sectors.filter((s) => s.arrDate <= date).pop();
+      return prior ? `${prior.to} layover` : '';
+    }
+    const route = [deps[0].from].concat(deps.map((s) => s.to + (s.positioning ? ' (P)' : ''))).join('→');
+    const prev = trip.sectors[deps[0].idx - 1];
+    return prev && prev.arrDate < date ? `${prev.to} layover · ${route}` : route;
   }
 
   /* ---------- comparison ---------- */
