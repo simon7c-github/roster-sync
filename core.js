@@ -386,6 +386,19 @@
     const allDay = (date) => ({ start: { date }, end: { date: addDays(date, 1) } });
     const iso = (ms) => new Date(ms).toISOString().replace('.000', '');
     const bt = (ms) => clockAt(ms, roster.baseOff); // base (SIN) clock time
+    // v0.5 calendar links (opts.links = { appUrl, weather }): a dated link into Roster Sync and fixed per-port weather links.
+    // Both are fixed per entry, so they never cause updates after the sync that adds them.
+    const L = opts.links || null;
+    const linkLines = (date, ports, kind) => {
+      if (!L) return [];
+      const out = [''];
+      if (L.appUrl) out.push(`Open day in Roster Sync: ${dayLinkUrl(L.appUrl, date)}`);
+      if (L.weather && ports.length) {
+        if (kind === 'flight') out.push(`Weather at ${ports[0]}: ${weatherSearchUrl(ports[0])}`);
+        else ports.forEach((p, k) => out.push(`${k ? '         ' : 'Weather: '}${p} ${weatherSearchUrl(p)}`));
+      }
+      return out.length > 1 ? out : [];
+    };
     const reserveNote = (d) => (d.reserve ? `Reserve block day ${d.reserve.n}/${d.reserve.of} (${d.reserve.start} → ${d.reserve.end})` : '');
     roster.days.forEach((d) => {
       const c = d.info;
@@ -414,7 +427,8 @@
       t.dayInfo.forEach((di) => {
         mk(`D|${di.date}`, Object.assign({
           summary: `${t.pattern} · Day ${di.n}/${di.of}${di.label ? ' · ' + di.label : ''}`,
-          description: [`Trip ${t.pattern} (${route}) ${t.startDate} → ${t.endDate}`, `Report ${fmtClock(t.rept)} ${roster.base} · Sign-off ${fmtClock(t.end)} ${roster.base}`, `Credit ${t.credit || '—'} · Bid period ${bid}`].join('\n'),
+          description: [`Trip ${t.pattern} (${route}) ${t.startDate} → ${t.endDate}`, `Report ${fmtClock(t.rept)} ${roster.base} · Sign-off ${fmtClock(t.end)} ${roster.base}`, `Credit ${t.credit || '—'} · Bid period ${bid}`]
+            .concat(linkLines(di.date, [...new Set(dayStays(t, di.date, roster.base).map((st) => st.port))], 'day')).join('\n'),
           colorId: COLOR.tripDay, transparency: 'transparent',
         }, allDay(di.date)));
       });
@@ -430,7 +444,7 @@
           s.layoverMin != null ? `Layover ${s.to} ${minToHhmm(s.layoverMin)} until next report` : '',
           'Local times are airport time.',
           `Trip ${t.pattern} · sector ${i + 1}/${t.sectors.length} · Bid period ${bid}`,
-        ];
+        ].concat(linkLines(s.depDate, [s.to], 'flight'));
         const body = {
           summary: `✈ ${s.flight} ${s.from}–${s.to}${s.positioning ? ' (P)' : ''} · ${t.pattern}`,
           description: lines.filter(Boolean).join('\n'),
@@ -644,6 +658,176 @@
     return { today, current, next };
   }
 
+  /* ---------- weather and packing hints (v0.5, docs/WEATHER.md) ---------- */
+  // Open-Meteo: free, no key, CORS. Attribution "Weather data by Open-Meteo.com" (CC BY 4.0) wherever shown.
+  const OM_FORECAST = 'https://api.open-meteo.com/v1/forecast';
+  const OM_ARCHIVE = 'https://archive-api.open-meteo.com/v1/archive';
+  const OM_HOURLY = 'temperature_2m,apparent_temperature,precipitation_probability,weather_code,wind_gusts_10m,uv_index';
+  const OM_DAILY = 'temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,wind_gusts_10m_max';
+  const WX_ATTRIBUTION = { text: 'Weather data by Open-Meteo.com', url: 'https://open-meteo.com/' };
+  const WX_TIERS = { forecast: 3, outlook: 7 }; // days ahead (stay start); beyond 7 = trend, beyond the forecast = typical
+  const WX_TYPICAL_YEARS = 10, WX_TYPICAL_SPAN = 3; // ±3 days around each date
+  const WX_BIG_DROP = 10; // feels this many degrees colder than SIN → "pack layers"
+  const WX_TUNE_MAX = 6;
+  // Limits apply to the feels-like (apparent) temperature. Tropical = acclimatised to Singapore (default).
+  const WX_PROFILES = {
+    tropical: { label: 'Tropical (Singapore-acclimatised)', coat: 14, jacket: 22, layer: 26, rain: 40, uv: 8, gust: 40 },
+    temperate: { label: 'Temperate', coat: 8, jacket: 16, layer: 20, rain: 40, uv: 8, gust: 40 },
+  };
+  const WX_HINT_ORDER = ['coat', 'jacket', 'layer', 'umbrella', 'sun', 'wind'];
+  const WX_HINT_LABEL = { coat: 'Warm coat', jacket: 'Jacket', layer: 'Light layer', umbrella: 'Umbrella', sun: 'Sun protection', wind: 'Windproof layer' };
+  // WMO weather codes → icon group, most severe last.
+  const WX_GROUPS = ['clear', 'partly', 'cloudy', 'fog', 'drizzle', 'rain', 'snow', 'storm'];
+  const WX_GROUP_LABEL = { clear: 'Clear', partly: 'Partly cloudy', cloudy: 'Cloudy', fog: 'Fog', drizzle: 'Drizzle', rain: 'Rain', snow: 'Snow', storm: 'Thunderstorms' };
+  const wxGroup = (code) => (code == null ? null : code <= 1 ? 'clear' : code === 2 ? 'partly' : code === 3 ? 'cloudy' : code <= 48 ? 'fog'
+    : code <= 57 ? 'drizzle' : code <= 67 ? 'rain' : code <= 77 ? 'snow' : code <= 82 ? 'rain' : code <= 86 ? 'snow' : 'storm');
+
+  // Coordinates for an airport: the user's own (Settings) first, then the built-in list.
+  function portCoords(iata, extra) {
+    if (extra && extra[iata]) return extra[iata];
+    const a = airportsDb()[iata];
+    return a && a.lat != null ? { lat: a.lat, lon: a.lon } : null;
+  }
+  // "XYZ = -12.34, 56.78" lines → { XYZ: { lat, lon } }
+  function parseCoordLines(text) {
+    const out = {};
+    String(text || '').split(/\n/).forEach((l) => {
+      const m = /^\s*([A-Za-z]{3})\s*=\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(l);
+      if (m && Math.abs(+m[2]) <= 90 && Math.abs(+m[3]) <= 180) out[m[1].toUpperCase()] = { lat: +m[2], lon: +m[3] };
+    });
+    return out;
+  }
+  const coordList = (points) => `latitude=${points.map((p) => p.lat).join(',')}&longitude=${points.map((p) => p.lon).join(',')}`;
+  // One request for every port: hourly values for 16 days, times as Unix seconds (UTC).
+  const forecastUrl = (points) => `${OM_FORECAST}?${coordList(points)}&hourly=${OM_HOURLY}&forecast_days=16&timeformat=unixtime&timezone=GMT&wind_speed_unit=kmh`;
+  // The last WX_TYPICAL_YEARS complete years of daily values, local dates. Fetched once per port and kept.
+  function typicalRange(nowMs) { const y = new Date(nowMs).getUTCFullYear(); return { start: `${y - WX_TYPICAL_YEARS}-01-01`, end: `${y - 1}-12-31` }; }
+  const typicalUrl = (points, nowMs) => { const r = typicalRange(nowMs); return `${OM_ARCHIVE}?${coordList(points)}&start_date=${r.start}&end_date=${r.end}&daily=${OM_DAILY}&timezone=auto&wind_speed_unit=kmh`; };
+  const omList = (json) => (Array.isArray(json) ? json : [json]);
+  function parseForecast(json) {
+    return omList(json).map((l) => {
+      const h = l.hourly || {};
+      return { times: (h.time || []).map((t) => t * 1000), temp: h.temperature_2m || [], feels: h.apparent_temperature || [], rain: h.precipitation_probability || [],
+        code: h.weather_code || [], gust: h.wind_gusts_10m || [], uv: h.uv_index || [] };
+    });
+  }
+  function parseTypical(json) {
+    return omList(json).map((l) => {
+      const d = l.daily || {};
+      return { dates: d.time || [], tmax: d.temperature_2m_max || [], tmin: d.temperature_2m_min || [], fmax: d.apparent_temperature_max || [],
+        fmin: d.apparent_temperature_min || [], psum: d.precipitation_sum || [], gust: d.wind_gusts_10m_max || [] };
+    });
+  }
+
+  // Where the crew member is between flights on a trip. A layover runs sign-off → next report; a turnaround
+  // (no Slip Time) is just the arrival hour. Nothing after a flight back to base.
+  function tripStays(trip, base) {
+    const out = [];
+    trip.sectors.forEach((s, i) => {
+      const nx = trip.sectors[i + 1];
+      if (!nx || s.to === base) return;
+      const lay = s.layoverMin != null;
+      out.push({ key: `${trip.startDate}|${trip.pattern}|${i}`, port: s.to, kind: lay ? 'layover' : 'turnaround', fromMs: lay ? s.signOffMs : s.arrMs,
+        toMs: lay ? nx.reportMs : s.arrMs, arrMs: s.arrMs, off: s.arrOff, sector: i, flight: s.flight, depDate: s.depDate, nextReportMs: nx.reportMs });
+    });
+    return out;
+  }
+  // Stays to show on one trip day: any that overlap the date (port-local), plus the one reached by a flight departing that day.
+  const dayStays = (trip, date, base) => tripStays(trip, base).filter((st) => (dateAt(st.fromMs, st.off) <= date && dateAt(st.toMs, st.off) >= date) || st.depDate === date);
+
+  const r0 = (x) => (x == null || isNaN(x) ? null : Math.round(x));
+  const maxOf = (a) => { const v = a.filter((x) => x != null); return v.length ? Math.max(...v) : null; };
+  const minOf = (a) => { const v = a.filter((x) => x != null); return v.length ? Math.min(...v) : null; };
+  const meanOf = (a) => { const v = a.filter((x) => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+  function mainGroup(codes) {
+    const n = {}; codes.forEach((c) => { const g = wxGroup(c); if (g) n[g] = (n[g] || 0) + 1; });
+    const need = Math.max(1, Math.ceil(codes.length * 0.25));
+    for (let i = WX_GROUPS.length - 1; i >= 0; i--) if ((n[WX_GROUPS[i]] || 0) >= need) return WX_GROUPS[i];
+    const top = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+    return top ? top[0] : null;
+  }
+  const dayOfYear = (iso) => { const d = dateObj(iso); return Math.round((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000); };
+
+  // Weather for one stay. fc / typ: this port's parsed forecast and typical data (either may be null).
+  // tier: forecast (≤3 days ahead), outlook (≤7), trend (8–16, temperature only), typical (beyond the forecast), or null (no data).
+  function wxSummary(stay, fc, typ, nowMs) {
+    const ahead = (stay.fromMs - nowMs) / 86400000;
+    const lo = stay.kind === 'turnaround' ? stay.arrMs - 3600000 : Math.floor(stay.fromMs / 3600000) * 3600000;
+    const hi = stay.kind === 'turnaround' ? stay.arrMs + 3600000 : stay.toMs;
+    const base = { port: stay.port, kind: stay.kind, fromMs: stay.fromMs, toMs: stay.toMs };
+    if (fc && fc.times.length && fc.times[fc.times.length - 1] >= stay.fromMs) {
+      const idx = []; fc.times.forEach((t, i) => { if (t >= lo && t <= hi) idx.push(i); });
+      if (idx.length) {
+        const pick = (arr) => idx.map((i) => (arr[i] == null ? null : arr[i]));
+        const tier = ahead <= WX_TIERS.forecast ? 'forecast' : ahead <= WX_TIERS.outlook ? 'outlook' : 'trend';
+        const covered = fc.times[fc.times.length - 1] >= stay.toMs;
+        return Object.assign(base, { tier, partial: !covered, hours: idx.length, high: r0(maxOf(pick(fc.temp))), low: r0(minOf(pick(fc.temp))),
+          feelsLow: r0(minOf(pick(fc.feels))), feelsHigh: r0(maxOf(pick(fc.feels))),
+          rain: tier === 'trend' ? null : r0(maxOf(pick(fc.rain))), rainKind: 'chance',
+          gust: tier === 'trend' ? null : r0(maxOf(pick(fc.gust))), uv: r0(maxOf(pick(fc.uv))), group: tier === 'trend' ? null : mainGroup(pick(fc.code)) });
+      }
+    }
+    if (typ && typ.dates.length && stay.toMs >= nowMs) {
+      const dates = []; for (let d = dateAt(stay.fromMs, stay.off); d <= dateAt(stay.toMs, stay.off); d = addDays(d, 1)) dates.push(dayOfYear(d));
+      const idx = [];
+      typ.dates.forEach((iso, i) => { const k = dayOfYear(iso); if (dates.some((x) => Math.min(Math.abs(x - k), 365 - Math.abs(x - k)) <= WX_TYPICAL_SPAN)) idx.push(i); });
+      if (idx.length) {
+        const pick = (arr) => idx.map((i) => (arr[i] == null ? null : arr[i]));
+        const wet = pick(typ.psum).filter((x) => x != null);
+        return Object.assign(base, { tier: 'typical', hours: 0, high: r0(meanOf(pick(typ.tmax))), low: r0(meanOf(pick(typ.tmin))), feelsLow: r0(meanOf(pick(typ.fmin))),
+          feelsHigh: r0(meanOf(pick(typ.fmax))), rain: wet.length ? r0((100 * wet.filter((x) => x >= 1).length) / wet.length) : null, rainKind: 'days',
+          gust: r0(meanOf(pick(typ.gust))), uv: null, group: null, years: WX_TYPICAL_YEARS });
+      }
+    }
+    return Object.assign(base, { tier: null });
+  }
+  // Home reference for "colder than SIN": the median feels-like temperature at base over the next 3 days.
+  function wxReference(fc, nowMs) {
+    if (!fc) return null;
+    const v = fc.feels.filter((x, i) => x != null && fc.times[i] >= nowMs - 3600000 && fc.times[i] <= nowMs + 3 * 86400000).sort((a, b) => a - b);
+    return v.length ? r0(v[Math.floor(v.length / 2)]) : null;
+  }
+  // Limits for the chosen profile, shifted by personal tuning (+1 = "felt colder than suggested").
+  function wxProfile(cfg) {
+    cfg = cfg || {};
+    const p = Object.assign({}, WX_PROFILES.tropical, cfg.profile === 'custom' ? WX_PROFILES.tropical : WX_PROFILES[cfg.profile] || {}, cfg.profile === 'custom' ? cfg.custom || {} : {});
+    const t = Math.max(-WX_TUNE_MAX, Math.min(WX_TUNE_MAX, Number(cfg.tune) || 0));
+    return Object.assign(p, { coat: p.coat + t, jacket: p.jacket + t, layer: p.layer + t, tune: t });
+  }
+  const wxTune = (tune, choice) => Math.max(-WX_TUNE_MAX, Math.min(WX_TUNE_MAX, (Number(tune) || 0) + (choice === 'colder' ? 1 : choice === 'warmer' ? -1 : 0)));
+  // Packing hints for one stay. likely = true when the tier is trend or typical (shown as "Likely").
+  function wxHints(sum, prof, refFeels) {
+    const out = { likely: !!sum && (sum.tier === 'trend' || sum.tier === 'typical'), items: [], drop: null };
+    if (!sum || !sum.tier) return out;
+    const fl = sum.feelsLow, add = (id, text) => out.items.push({ id, text: text || WX_HINT_LABEL[id] });
+    if (fl != null) {
+      if (fl <= prof.coat) add('coat');
+      else if (fl <= prof.jacket) add('jacket', sum.feelsHigh != null && sum.feelsHigh > prof.jacket ? 'Jacket for cooler hours' : 'Jacket');
+      else if (fl < prof.layer) add('layer', 'Light layer for cooler hours');
+    }
+    if (sum.rain != null && sum.rain >= prof.rain) add('umbrella');
+    if (sum.uv != null && sum.uv >= prof.uv) add('sun');
+    if (sum.gust != null && sum.gust >= prof.gust) add('wind');
+    if (refFeels != null && fl != null) {
+      out.diff = refFeels - fl;
+      if (out.diff >= WX_BIG_DROP) out.drop = `Pack layers: feels ${out.diff}° colder than SIN`;
+    }
+    return out;
+  }
+  // One packing line for a trip, e.g. "Warm coat for AKL, umbrella for AKL and SYD".
+  function wxPackingLine(entries) { // [{ port, hints }]
+    const by = {};
+    entries.forEach(({ port, hints }) => hints.items.forEach((h) => { by[h.id] = by[h.id] || []; if (!by[h.id].includes(port)) by[h.id].push(port); }));
+    return WX_HINT_ORDER.filter((id) => by[id]).map((id, i) => `${i ? WX_HINT_LABEL[id].toLowerCase() : WX_HINT_LABEL[id]} for ${by[id].join(' and ')}`).join(', ');
+  }
+  const weatherSearchUrl = (iata) => {
+    const a = airportsDb()[iata]; const city = a ? a.city.replace(/ \(.*\)$/, '') : iata;
+    return `https://www.google.com/search?q=${encodeURIComponent(`weather ${city} Airport`).replace(/%20/g, '+')}`;
+  };
+  // "#day=2026-11-12" → "2026-11-12"
+  const parseDayLink = (hash) => { const m = /(?:^|[#&])day=(\d{4}-\d{2}-\d{2})\b/.exec(hash || ''); return m ? m[1] : null; };
+  const dayLinkUrl = (appUrl, date) => `${String(appUrl).replace(/#.*$/, '')}#day=${date}`;
+
   // Desired events vs events already in the calendar (only ones this app created).
   function syncPlan(desired, existing) {
     const ex = new Map(existing.map((e) => [e.id, e]));
@@ -661,6 +845,8 @@
 
   const api = { parseRoster, compareRosters, buildLibrary, eventPlan, syncPlan, checkRules, dutiesOf, allowances, mealAmount, payDateFor,
     flightLinks, airportLink, nextDuty, airports: airportsDb, AEROLOPA, flightStatsUrl, flightPhase,
+    portCoords, parseCoordLines, forecastUrl, typicalUrl, typicalRange, parseForecast, parseTypical, tripStays, dayStays, wxSummary, wxReference, wxProfile, wxTune, wxHints,
+    wxPackingLine, wxGroup, weatherSearchUrl, parseDayLink, dayLinkUrl, WX_PROFILES, WX_GROUP_LABEL, WX_HINT_LABEL, WX_ATTRIBUTION, WX_TIERS, WX_TUNE_MAX,
     DAY_CODES, KIND_COLOR, KIND_LABEL, codeInfo, COLOR, ALLOWANCE_DEFAULTS, fmtClock, clockAt, dateAt, addDays, dowOf, DOW_NAMES, hhmmToMin, minToHhmm, hashStr };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.RosterCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

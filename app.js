@@ -34,7 +34,9 @@
 
   /* ---------- settings (localStorage, best effort) ---------- */
   const DEFAULTS = { clientId: CFG.clientId || '', folder: '', months: 12, reminder: 120, calName: 'Qantas Roster', calId: '', staff: '', lastDrive: '',
-    mealRate: 50, mealCurrency: 'AUD', portRates: '', fx: '', miscSGD: 50, transportSGD: 25, mealsProvided: {}, airportLinks: '' };
+    mealRate: 50, mealCurrency: 'AUD', portRates: '', fx: '', miscSGD: 50, transportSGD: 25, mealsProvided: {}, airportLinks: '',
+    // v0.5 weather and calendar links
+    wxOn: true, wxProfile: 'tropical', wxCustom: { coat: 14, jacket: 22, layer: 26, rain: 40, uv: 8, gust: 40 }, wxTune: 0, wxFeedback: {}, airportCoords: '', calLinks: true };
   // "SYD = https://…" lines from Settings → { SYD: 'https://…' }
   const airportOverrides = () => Object.fromEntries(String(settings.airportLinks || '').split(/\n|,(?=\s*[A-Za-z]{3}\s*=)/).map((l) => l.split(/=(.*)/s).map((x) => (x || '').trim()))
     .filter(([k, v]) => /^[A-Za-z]{3}$/.test(k) && /^https:\/\/\S+$/.test(v)).map(([k, v]) => [k.toUpperCase(), v]));
@@ -45,6 +47,103 @@
   });
   const settings = Object.assign({}, DEFAULTS, (() => { try { return JSON.parse(localStorage.getItem('rq.settings') || '{}'); } catch (e) { return {}; } })());
   const saveSettings = () => { try { localStorage.setItem('rq.settings', JSON.stringify(settings)); } catch (e) { /* storage blocked */ } };
+
+  /* ---------- weather (v0.5) ---------- */
+  const W = window.RosterWeather || null;
+  const coordOverrides = () => C.parseCoordLines(settings.airportCoords);
+  const wxCfg = () => ({ profile: settings.wxProfile, custom: settings.wxCustom, tune: settings.wxTune });
+  const wxOn = () => !!(W && settings.wxOn);
+  const calLinks = () => (settings.calLinks ? { appUrl: PREVIEW ? '' : location.origin + location.pathname, weather: true } : null);
+  // Ports needing data: stays in current and future bid periods (forecast), and those beyond the 16-day forecast (typical).
+  function wxNeeds() {
+    const now = Date.now(), ports = new Set(), typ = new Set();
+    S.periods.forEach((p) => {
+      const r = p.latest; ports.add(r.base);
+      r.trips.forEach((t) => C.tripStays(t, r.base).forEach((st) => {
+        if (st.toMs < now - 86400000) return;
+        if (st.fromMs - now < 16 * 86400000) ports.add(st.port);
+        if (st.toMs - now > 15 * 86400000) typ.add(st.port);
+      }));
+    });
+    return { ports: [...ports], typical: [...typ] };
+  }
+  async function refreshWeather(force) {
+    if (!wxOn()) return;
+    const n = wxNeeds(); if (!n.ports.length) return;
+    const changed = await W.refresh(n.ports, n.typical, coordOverrides(), force);
+    if (changed || force) render();
+  }
+  const wxStay = (st) => C.wxSummary(st, W.forecast(st.port), W.typical(st.port), Date.now());
+  const wxRef = (r) => C.wxReference(W.forecast(r.base), Date.now());
+  const WX_ICON = {
+    clear: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    partly: '<circle cx="8" cy="8" r="3"/><path d="M8 2v1.5M2 8h1.5M3.8 3.8l1 1M12.2 3.8l-1 1"/><path d="M9 20a3.5 3.5 0 1 1 1.2-6.8A4.5 4.5 0 0 1 18.5 15 2.5 2.5 0 0 1 18 20z"/>',
+    cloudy: '<path d="M7 18a4 4 0 1 1 1-7.9A5 5 0 0 1 17.5 11 3.5 3.5 0 0 1 17 18z"/>',
+    fog: '<path d="M4 9h16M3 13h18M5 17h14"/>',
+    drizzle: '<path d="M7 14a4 4 0 1 1 1-7.9A5 5 0 0 1 17.5 7 3.5 3.5 0 0 1 17 14z"/><path d="M9 17v1M13 17v1M17 17v1"/>',
+    rain: '<path d="M7 14a4 4 0 1 1 1-7.9A5 5 0 0 1 17.5 7 3.5 3.5 0 0 1 17 14z"/><path d="M8 17l-1 3M12 17l-1 3M16 17l-1 3"/>',
+    snow: '<path d="M7 14a4 4 0 1 1 1-7.9A5 5 0 0 1 17.5 7 3.5 3.5 0 0 1 17 14z"/><path d="M8 18h.01M12 20h.01M16 18h.01"/>',
+    storm: '<path d="M7 14a4 4 0 1 1 1-7.9A5 5 0 0 1 17.5 7 3.5 3.5 0 0 1 17 14z"/><path d="M12 14l-2 4h3l-2 4"/>',
+    temp: '<path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z"/>',
+  };
+  const wxIcon = (g, cls) => `<svg class="${cls || 'wx-ic'}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${g ? `role="img" aria-label="${esc(C.WX_GROUP_LABEL[g] || '')}"` : 'aria-hidden="true"'}>${WX_ICON[g] || WX_ICON.temp}</svg>`;
+  const TIER_TEXT = { forecast: 'Forecast', outlook: 'Outlook', trend: 'Trend · low confidence', typical: 'Typical for these dates' };
+  const aheadText = (ms) => { const d = Math.round((ms - Date.now()) / 86400000); return d <= 0 ? 'now' : d === 1 ? '1 day ahead' : `${d} days ahead`; };
+  const agoText = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+  // The stay whose weather sums up a trip day in the grid: the last one shown for that day.
+  function dayWx(r, t, date) {
+    if (!wxOn()) return null;
+    const st = C.dayStays(t, date, r.base).pop(); if (!st) return null;
+    const w = wxStay(st); return w.tier ? w : null;
+  }
+  const wxChip = (w) => (w ? `<span class="wx-chip" title="${esc(`${w.port}: ${TIER_TEXT[w.tier]}`)}">${wxIcon(w.group)}${w.tier === 'typical' ? '~' : ''}${w.high}°</span>` : '');
+
+  function wxSection(r, t, date) {
+    if (!W) return '';
+    if (!settings.wxOn) return '<p class="note">Weather is off. Turn it on in Settings.</p>';
+    const stays = C.dayStays(t, date, r.base); if (!stays.length) return '';
+    const prof = C.wxProfile(wxCfg()), ref = wxRef(r), now = Date.now();
+    const all = C.tripStays(t, r.base).map((st) => { const w = wxStay(st); return { st, w, hints: C.wxHints(w, prof, ref) }; });
+    const pack = C.wxPackingLine(all.filter((x) => x.st.toMs >= now && x.w.tier).map((x) => ({ port: x.st.port, hints: x.hints })));
+    const likely = all.some((x) => x.st.toMs >= now && x.hints.likely && x.hints.items.length);
+    const xo = coordOverrides();
+    const cards = stays.map((st) => {
+      const x = all.find((y) => y.st.key === st.key), w = x.w, hn = x.hints, a = C.airports()[st.port];
+      const span = st.kind === 'layover' ? `${C.DOW_NAMES[C.dowOf(C.dateAt(st.fromMs, st.off))]} ${C.clockAt(st.fromMs, st.off)} → ${C.DOW_NAMES[C.dowOf(C.dateAt(st.toMs, st.off))]} ${C.clockAt(st.toMs, st.off)} ${st.port} time`
+        : `Turnaround · arrives ${C.clockAt(st.arrMs, st.off)} ${st.port} time`;
+      const title = `${esc(st.port)} · ${st.kind === 'layover' ? (st.fromMs > now ? `arrive ${C.clockAt(st.arrMs, st.off)}` : 'layover') : 'arrival'}`;
+      let body;
+      if (st.toMs < now) {
+        const fb = settings.wxFeedback[st.key];
+        body = now - st.toMs < 14 * 86400000 ? `<div class="wx-fb"><span>How did ${esc(st.port)} feel compared with the hints?</span>${fb ? `<b>${esc({ colder: 'Felt colder', right: 'About right', warmer: 'Felt warmer' }[fb])}</b> · thanks` : ['colder', 'right', 'warmer'].map((c) => `<button class="btn small" data-wxfb="${esc(st.key)}|${c}">${{ colder: 'Felt colder', right: 'About right', warmer: 'Felt warmer' }[c]}</button>`).join('')}</div>` : '<p class="note">Past stay.</p>';
+      } else if (!w.tier) {
+        body = `<p class="note">${C.portCoords(st.port, xo) ? (W.error() ? `No weather yet: ${esc(W.error())}` : 'Weather not loaded yet.') : `No coordinates for ${esc(st.port)}. Add them in Settings → Weather.`}</p>`;
+      } else {
+        const fig = (lab, val) => `<span><span class="muted">${lab}</span><b>${val}</b></span>`;
+        body = `<div class="wx-figs">${fig(w.tier === 'typical' ? 'Avg high / low' : 'High / low', `${w.high}° / ${w.low}°`)}${fig('Feels like', `${w.feelsLow}°${w.feelsHigh != null && w.feelsHigh - w.feelsLow >= 4 ? `–${w.feelsHigh}°` : ''}`)}${
+          w.rain != null ? fig(w.rainKind === 'days' ? 'Rain days' : 'Rain chance', `${w.rain}%`) : fig('Rain', '—')}${w.gust != null ? fig('Gusts', `${w.gust} km/h`) : ''}${w.uv != null ? fig('UV max', String(w.uv)) : ''}${
+          hn.diff != null ? fig('vs SIN', `${hn.diff > 0 ? '−' : '+'}${Math.abs(hn.diff)}°`) : ''}</div>
+          <div class="wx-hints">${hn.likely && hn.items.length ? '<span class="wx-likely">Likely</span>' : ''}${hn.items.map((h) => `<span class="wx-hint">${esc(h.text)}</span>`).join('')}${hn.drop ? `<span class="wx-hint warn">${esc(hn.drop)}</span>` : ''}${!hn.items.length && !hn.drop ? '<span class="muted" style="font-size:.85rem">No extra clothing needed</span>' : ''}</div>
+          ${w.partial ? '<p class="note">The forecast covers only the start of this stay.</p>' : ''}`;
+      }
+      const tierPill = w.tier && st.toMs >= now ? `<span class="wx-tier t-${w.tier}">${esc(TIER_TEXT[w.tier])}${w.tier === 'typical' ? ` · ${w.years}-yr avg` : ` · ${aheadText(st.fromMs)}`}</span>` : '';
+      return `<div class="wx-card"><div class="wx-card-head">${wxIcon(w.tier ? w.group : null, 'wx-ic big')}<div style="min-width:0;flex:1"><b class="wx-port">${title}</b><span class="wx-span mono">${esc(span)}</span>${tierPill}</div></div>${body}
+        <a class="flink" href="${esc(C.weatherSearchUrl(st.port))}" target="_blank" rel="noopener noreferrer">Forecast on Google${a ? '' : ` (${esc(st.port)})`}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></a></div>`;
+    }).join('');
+    const at = Math.max(0, ...stays.map((st) => W.fetchedAt(st.port)));
+    const prName = settings.wxProfile === 'custom' ? 'Custom' : (C.WX_PROFILES[settings.wxProfile] || C.WX_PROFILES.tropical).label.replace(/ \(.*/, '');
+    return `<section class="wx" aria-label="Weather and packing"><div class="wx-head"><h4>Weather &amp; packing</h4><button class="btn small" data-act="wx-refresh" ${W.busy() ? 'disabled' : ''}>Refresh</button></div>
+      ${pack ? `<div class="wx-pack"><span class="label">Pack for ${esc(t.pattern)}${likely ? ' · likely' : ''}</span><span>${esc(pack)}.</span></div>` : ''}${cards}
+      <p class="note wx-foot">${at ? `Updated ${esc(agoText(at))}` : 'Not updated yet'}${W.error() && at ? ` · ${esc(W.error())} Showing the saved copy.` : ''} · Profile: ${esc(prName)}${prof.tune ? ` (${prof.tune > 0 ? '+' : ''}${prof.tune}° from your feedback)` : ''} · <a href="${C.WX_ATTRIBUTION.url}" target="_blank" rel="noopener noreferrer">${esc(C.WX_ATTRIBUTION.text)}</a></p></section>`;
+  }
+  // Next duty card: expected conditions on landing for the next flight.
+  function wxArrival(r, t, s) {
+    if (!wxOn()) return '';
+    const i = t.sectors.indexOf(s); const st = C.tripStays(t, r.base).find((x) => x.sector === i); if (!st) return '';
+    const w = wxStay(st); if (!w.tier) return '';
+    const hn = C.wxHints(w, C.wxProfile(wxCfg()), wxRef(r));
+    return `<p class="nd-wx">${wxIcon(w.group)}<span><b>${esc(st.port)}</b> ${esc(TIER_TEXT[w.tier].toLowerCase())}: ${w.low}–${w.high}°, feels like ${w.feelsLow}°${w.rain != null ? `, ${w.rainKind === 'days' ? 'rain days' : 'rain'} ${w.rain}%` : ''}${hn.items.length ? ` · ${hn.likely ? 'likely ' : ''}${esc(hn.items.map((h) => h.text.toLowerCase()).join(', '))}` : ''}</span></p>`;
+  }
 
   /* ---------- appearance: System / Light / Dark (per device) ---------- */
   const THEMES = [
@@ -207,7 +306,7 @@
   async function checkPlan(p) {
     S.busy = 'Reading your roster calendar…'; S.plan = null; render();
     const cal = await ensureCalendar();
-    const desired = C.eventPlan(p.latest, { reminderMin: Number(settings.reminder) });
+    const desired = C.eventPlan(p.latest, { reminderMin: Number(settings.reminder), links: calLinks() });
     let existing = [], page = '';
     do {
       const q = `privateExtendedProperty=${encodeURIComponent('rqBid=' + p.bidPeriod)}&privateExtendedProperty=${encodeURIComponent('rqStaff=' + p.staffNo)}`;
@@ -308,7 +407,7 @@
     const was = ch && ch.was && ch.was !== d.code ? `<span class="was">${esc(ch.was)}</span>` : '';
     const isToday = d.date === today;
     return `<button class="cell k-${v.kind} ${v.pos} ${v.reserve || ''} ${ch ? 'chg chg-' + ch.type : ''} ${isToday ? 'is-today' : ''}" data-date="${d.date}" ${isToday ? 'id="today-cell"' : ''} aria-pressed="${d.date === S.date}" aria-label="${esc(fmtDate(d.date))}${isToday ? ' (today)' : ''} ${esc(v.code)} ${esc(v.line)}">
-      <span class="d"><span>${Number(d.date.slice(8))}${isToday ? ' <b class="today-tag">Today</b>' : ''}</span>${was}</span>
+      <span class="d"><span>${Number(d.date.slice(8))}${isToday ? ' <b class="today-tag">Today</b>' : ''}</span>${was || (d.tripIndex != null ? wxChip(dayWx(r, r.trips[d.tripIndex], d.date)) : '')}</span>
       <span class="code">${esc(v.code)}</span><span class="sub ${v.mono ? 'mono' : ''}">${esc(v.sub)}</span>${v.sub2 ? `<span class="sub">${esc(v.sub2)}</span>` : ''}
       ${ch ? tag(ch.type) : ''}</button>`;
   }
@@ -361,7 +460,7 @@
         <button class="btn small" data-goto="${tr.startDate}">Show on roster</button></div>
         <div class="nd-flights">${flights.map((s) => `<div class="nd-flight"><div class="nd-route"><b>${esc(s.flight)}</b> ${esc(s.from)}→${esc(s.to)}${s.positioning ? ' <span class="pflag">Positioning</span>' : ''}</div>
           <div class="nd-times"><span><span class="label">Report</span><b>${esc(devDay.format(s.reportMs))} ${esc(hm(s.reportMs))}</b></span><span><span class="label">Departs</span><b>${esc(hm(s.depMs))}</b></span><span><span class="label">Arrives</span><b>${esc(hm(s.arrMs))}</b></span><span><span class="label">Sign-off</span><b>${esc(hm(s.signOffMs))}</b></span></div>
-          ${linksHtml(s)}</div>`).join('')}</div>
+          ${wxArrival(r, tr, s)}${linksHtml(s)}</div>`).join('')}</div>
         ${later.length ? `<p class="nd-later">Then ${later.map((s) => `<b>${esc(s.flight)}</b> ${esc(s.from)}→${esc(s.to)} ${esc(devDay.format(s.reportMs))}, report ${esc(hm(s.reportMs))}`).join(' · ')}</p>` : ''}
         <p class="note" style="margin:0">Times in your device's time zone. Airport and SIN times are in the flight details.</p>`;
     } else {
@@ -410,7 +509,7 @@
       ag += `<button class="row k-${v.kind} ${ch ? 'chg chg-' + ch.type : ''} ${isToday ? 'is-today' : ''}" data-row="${d.date}" ${isToday ? 'id="today-row"' : ''} aria-expanded="${S.openRow === d.date}">
         <span class="dt">${C.DOW_NAMES[C.dowOf(d.date)]}<b>${d.date.slice(8)}</b>${isToday ? '<b class="today-tag">Today</b>' : ''}</span>
         <span style="min-width:0"><span class="code">${esc(v.code)}</span> ${ch && ch.was && ch.was !== d.code ? `<span class="was muted" style="text-decoration:line-through;font-size:.8rem">${esc(ch.was)}</span>` : ''}<span class="sub" style="display:block">${esc(v.line)}${v.sub2 && d.tripIndex == null ? ` · ${esc(v.sub2)}` : ''}</span></span>
-        <span>${ch ? tag(ch.type) : ''}</span></button>`;
+        <span class="row-end">${d.tripIndex != null ? wxChip(dayWx(r, r.trips[d.tripIndex], d.date)) : ''}${ch ? tag(ch.type) : ''}</span></button>`;
       if (S.openRow === d.date) ag += `<div class="row-detail">${detail(p, r, diff, d.date, true)}</div>`;
     });
     if (wk) ag += '</div>';
@@ -464,6 +563,7 @@
         ${s.dutyHours ? `<dt>Duty</dt><dd>${esc(s.dutyHours)}</dd>` : ''}</dl>
         ${s.layoverMin != null ? `<span class="layover">${esc(s.to)} layover ${esc(C.minToHhmm(s.layoverMin))}</span>` : ''}${linksHtml(s)}</div>`;
     }).join('') + '</div>';
+    h += wxSection(r, t, date);
     h += resLine;
     return h;
   }
@@ -575,7 +675,7 @@
         <p class="hint">Uses the latest export (${esc(fmtExport(sp.latest.exportedAt))}) and only touches the “${esc(settings.calName)}” calendar.</p></div></div>`;
       const plan = S.plan && S.plan.key === key(sp) && S.plan.export === sp.latest.id ? S.plan : null;
       if (PREVIEW || !S.token) {
-        const ev = C.eventPlan(sp.latest, { reminderMin: Number(settings.reminder) });
+        const ev = C.eventPlan(sp.latest, { reminderMin: Number(settings.reminder), links: calLinks() });
         const nSec = ev.filter((e) => e.colorId === C.COLOR.sector).length, nSb = ev.filter((e) => e.start.dateTime && e.colorId !== C.COLOR.sector).length;
         html += `<p>${ev.length} calendar entries for this bid period: ${nSec} flight duties (report → sign-off)${nSb ? `, ${nSb} standby duties` : ''} and ${ev.filter((e) => e.start.date).length} all-day day entries.</p>
           ${PREVIEW ? '' : `<div class="actions"><button class="btn primary" data-act="check" ${!settings.clientId ? 'disabled' : ''}>Connect and check calendar</button></div>`}${evList(ev.map((e) => ({ e })))}`;
@@ -629,6 +729,19 @@
       <div class="field"><label class="label" for="set-misc">Miscellaneous allowance per bid period (SGD)</label><input type="number" id="set-misc" min="0" step="0.01" value="${esc(settings.miscSGD)}" inputmode="decimal"></div>
       <div class="field"><label class="label" for="set-transport">Transport allowance per qualifying sign-on/off (SGD)</label><input type="number" id="set-transport" min="0" step="0.01" value="${esc(settings.transportSGD)}" inputmode="decimal"></div>
     </div></section>
+    <section class="panel"><h3>Weather and packing</h3><div class="form">
+      <label class="mp" style="font-size:.95rem"><input type="checkbox" id="set-wx" ${settings.wxOn ? 'checked' : ''}> Show weather and packing hints</label>
+      <div class="field"><label class="label" for="set-wxprofile">Packing profile</label><select id="set-wxprofile">${[['tropical', 'Tropical (used to Singapore) · default'], ['temperate', 'Temperate'], ['custom', 'Custom']].map(([v, l]) => `<option value="${v}" ${settings.wxProfile === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <p class="hint">Limits use the feels-like temperature. Tropical: warm coat at ${C.WX_PROFILES.tropical.coat}° or below, jacket at ${C.WX_PROFILES.tropical.jacket}° or below, light layer below ${C.WX_PROFILES.tropical.layer}°. Temperate: ${C.WX_PROFILES.temperate.coat}°, ${C.WX_PROFILES.temperate.jacket}°, ${C.WX_PROFILES.temperate.layer}°.</p></div>
+      ${settings.wxProfile === 'custom' ? `<div class="wx-custom">${[['coat', 'Warm coat at or below (°C)'], ['jacket', 'Jacket at or below (°C)'], ['layer', 'Light layer below (°C)'], ['rain', 'Umbrella at rain chance (%)'], ['uv', 'Sun protection at UV'], ['gust', 'Windproof at gusts (km/h)']].map(([k, l]) => `<div class="field"><label class="label" for="set-wxc-${k}">${l}</label><input type="number" id="set-wxc-${k}" data-wxc="${k}" value="${esc(settings.wxCustom[k])}" inputmode="decimal"></div>`).join('')}</div>` : ''}
+      <div class="field"><span class="label">Your adjustment</span><p style="margin:0">${Number(settings.wxTune) ? `${settings.wxTune > 0 ? '+' : ''}${settings.wxTune}° (limits ${settings.wxTune > 0 ? 'raised' : 'lowered'} by your feedback)` : 'None yet'} ${Number(settings.wxTune) || Object.keys(settings.wxFeedback).length ? '<button class="btn small" data-act="wx-tune-reset">Reset</button>' : ''}</p>
+        <p class="hint">After a layover, tell the app whether it felt colder or warmer than the hints. Each answer moves your limits by 1° (up to ±${C.WX_TUNE_MAX}°). Stored only on this device.</p></div>
+      <div class="field"><label class="label" for="set-coords">Airport coordinates (optional)</label><textarea id="set-coords" rows="2" placeholder="XYZ = -12.345, 130.123" spellcheck="false">${esc(settings.airportCoords)}</textarea>
+        <p class="hint">For airports not in the built-in list, one per line as code = latitude, longitude.</p></div>
+      <label class="mp" style="font-size:.95rem"><input type="checkbox" id="set-callinks" ${settings.calLinks ? 'checked' : ''}> Add Roster Sync and weather links to calendar entries</label>
+      <p class="hint" style="margin-top:-8px">Each trip-day and flight entry gets a link that opens that day here, plus a Google weather link per port. Turning this on or off updates those entries once on the next sync; after that the links never change.</p>
+      <p class="hint">Forecasts refresh at most every 3 hours when the app is opened. <a href="${C.WX_ATTRIBUTION.url}" target="_blank" rel="noopener noreferrer">${esc(C.WX_ATTRIBUTION.text)}</a> (CC BY 4.0).</p>
+    </div></section>
     <section class="panel"><h3>Airport links</h3><div class="form">
       <div class="field"><label class="label" for="set-airports">Your airport links (optional)</label><textarea id="set-airports" rows="4" placeholder="SFO = https://…&#10;NOU = https://…" spellcheck="false">${esc(settings.airportLinks)}</textarea>
       <p class="hint">One per line, as airport code = link. These replace the built-in link for that airport. Airports without a link open their Flightradar24 board.</p></div>
@@ -658,10 +771,14 @@
   const fail = (e) => { S.busy = ''; render(); toast(e.message || String(e)); };
 
   // Link order depends on where each flight stands now, so refresh it when the app comes back into view.
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') render(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { render(); refreshWeather(); } });
   document.addEventListener('click', (ev) => {
     const th = ev.target.closest('[data-theme-set]'); if (th) { setTheme(th.dataset.themeSet); return; }
     const cp = ev.target.closest('a[data-copy]'); if (cp) { copyFlight(cp.dataset.copy, cp.dataset.fdate); return; }
+    const fb = ev.target.closest('[data-wxfb]');
+    if (fb) { const v = fb.dataset.wxfb, k = v.slice(0, v.lastIndexOf('|')), c = v.slice(v.lastIndexOf('|') + 1);
+      if (!settings.wxFeedback[k]) { settings.wxFeedback = Object.assign({}, settings.wxFeedback, { [k]: c }); settings.wxTune = C.wxTune(settings.wxTune, c); saveSettings(); render(); toast(c === 'right' ? 'Thanks. Limits unchanged.' : `Thanks. Your limits are now ${settings.wxTune > 0 ? '+' : ''}${settings.wxTune}°.`); }
+      return; }
     const b = ev.target.closest('[data-view],[data-date],[data-row],[data-act],[data-goto],[data-hist],[data-asof]'); if (!b) return;
     if (b.dataset.view) { S.view = b.dataset.view; S.sheet = false; render(); window.scrollTo(0, 0); return; }
     if (b.dataset.date) { S.date = b.dataset.date; S.sheet = true; render(); return; }
@@ -685,12 +802,25 @@
       if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
     }
+    if (act === 'wx-refresh') { refreshWeather(true); render(); return; }
+    if (act === 'wx-tune-reset') { settings.wxTune = 0; settings.wxFeedback = {}; saveSettings(); render(); toast('Adjustment reset.'); return; }
     if (act === 'sheet-close') { S.sheet = false; render(); return; }
     if (act === 'sheet-prev' || act === 'sheet-next') { const p = period(); const r = p.exports[expIdx(p)]; const k = r.days.findIndex((x) => x.date === S.date) + (act === 'sheet-next' ? 1 : -1); if (r.days[k]) { S.date = r.days[k].date; render(); } return; }
     if (act === 'clear') { S.confirmClear = true; render(); }
     if (act === 'clear-no') { S.confirmClear = false; render(); }
     if (act === 'clear-yes') { store.clear().then(() => { S.files = S.files.filter((f) => f.source === 'sample'); S.confirmClear = false; rebuild(); render(); toast('Cached exports removed.'); }); }
   });
+  // "#day=2026-11-12" from a calendar entry: open that day on the Roster tab.
+  function openDayLink() {
+    const date = C.parseDayLink(location.hash); if (!date) return false;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* file:// */ }
+    const tp = S.periods.filter((x) => date >= x.startDate && date <= x.endDate).pop();
+    if (!tp) { render(); toast(`No loaded bid period covers ${fmtDate(date)}.`); return true; }
+    S.periodKey = key(tp); S.exportIdx = null; S.date = date; S.openRow = date; S.sheet = true; S.view = 'roster'; render();
+    const el = [document.querySelector(`.cell[data-date="${date}"]`), document.querySelector(`.row[data-row="${date}"]`)].find((x) => x && x.offsetParent !== null);
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+    return true;
+  }
   const syncPeriod = () => { const el = $('#sync-period'); const k = el ? el.value : S.periodKey; return S.periods.find((p) => key(p) === k) || period(); };
 
   document.addEventListener('change', (ev) => {
@@ -706,6 +836,11 @@
     if (el.id === 'set-folder') { settings.folder = el.value.trim(); saveSettings(); toast('Drive folder saved.'); }
     if (el.id === 'pick-files') ingest([...el.files]);
     if (el.id === 'set-theme') setTheme(el.value);
+    if (el.id === 'set-wx') { settings.wxOn = el.checked; saveSettings(); render(); refreshWeather(); }
+    if (el.id === 'set-wxprofile') { settings.wxProfile = el.value; saveSettings(); render(); }
+    if (el.dataset && el.dataset.wxc) { const n = Number(el.value); if (el.value !== '' && !isNaN(n)) { settings.wxCustom = Object.assign({}, settings.wxCustom, { [el.dataset.wxc]: n }); saveSettings(); toast('Saved.'); } }
+    if (el.id === 'set-coords') { settings.airportCoords = el.value; saveSettings(); toast(`${Object.keys(C.parseCoordLines(el.value)).length} airport coordinates saved.`); refreshWeather(); }
+    if (el.id === 'set-callinks') { settings.calLinks = el.checked; saveSettings(); S.plan = null; toast(el.checked ? 'Links will be added on the next sync.' : 'Links will be removed on the next sync.'); }
     if (el.id === 'set-airports') { settings.airportLinks = el.value; saveSettings(); render(); toast('Airport links saved.'); }
     const num = { 'set-meal': 'mealRate', 'set-fx': 'fx', 'set-misc': 'miscSGD', 'set-transport': 'transportSGD' }[el.id];
     if (num) { settings[num] = el.value === '' ? (num === 'fx' ? '' : DEFAULTS[num]) : Number(el.value); saveSettings(); toast('Saved.'); }
@@ -733,7 +868,10 @@
   (async function start() {
     try { S.files = (await store.all()) || []; } catch (e) { S.files = []; }
     if (CFG.samples && CFG.samples.length) await addFiles(CFG.samples, 'sample');
-    applyTheme(); rebuild(); render();
+    if (W) await W.load();
+    applyTheme(); rebuild(); openDayLink() || render();
+    window.addEventListener('hashchange', () => { if (openDayLink()) window.scrollTo(0, 0); });
+    refreshWeather();
     try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme); } catch (e) { /* old browsers */ }
     if (!PREVIEW && settings.clientId) loadGis().catch(() => {});
     if (!PREVIEW && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

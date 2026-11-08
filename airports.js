@@ -4,6 +4,7 @@
    a link to the airport's own flight-information page.
 
    Row: [IATA, airport name, city, country, time zone, flight page, departures page, arrivals page]
+   Coordinates (for weather) are in COORDS below; users can add airports in Settings ("Airport coordinates").
    - "flight page" is the airport's own flight information page (or its home page when that is the only
      official page found). Empty = not checked, so the app falls back to Flightradar24's airport board.
    - departures / arrivals are used for that direction when given; otherwise the flight page is used.
@@ -91,8 +92,31 @@
     ['TSV', 'Townsville', 'Townsville', 'Australia', 'Australia/Brisbane'], ['WGA', 'Wagga Wagga', 'Wagga Wagga', 'Australia', 'Australia/Sydney'],
     ['WEI', 'Weipa', 'Weipa', 'Australia', 'Australia/Brisbane'], ['WYA', 'Whyalla', 'Whyalla', 'Australia', 'Australia/Adelaide'],
   ];
+  // Airport reference points (latitude, longitude), for weather forecasts (v0.5). Rounded to 3 decimals (about 100 m).
+  const COORDS = {
+    SIN: [1.364, 103.992], HKG: [22.308, 113.918], BLR: [13.198, 77.706], DEL: [28.556, 77.100], DPS: [-8.748, 115.167],
+    CGK: [-6.126, 106.656], CTS: [42.775, 141.692], HND: [35.549, 139.780], NRT: [35.772, 140.393], MNL: [14.509, 121.020],
+    BKK: [13.690, 100.750], DIL: [-8.547, 125.525], LHR: [51.470, -0.454], CDG: [49.010, 2.548], FCO: [41.800, 12.239],
+    JNB: [-26.139, 28.246], LAX: [33.942, -118.408], SFO: [37.619, -122.375], JFK: [40.640, -73.779], DFW: [32.897, -97.038],
+    HNL: [21.319, -157.922], LAS: [36.084, -115.154], YVR: [49.195, -123.184], SCL: [-33.393, -70.786], AKL: [-37.008, 174.792],
+    CHC: [-43.489, 172.532], ZQN: [-45.021, 168.739], WLG: [-41.327, 174.805], NAN: [-17.755, 177.443], NOU: [-22.014, 166.213],
+    POM: [-9.443, 147.220], APW: [-13.830, -172.008], TBU: [-21.241, -175.150], VLI: [-17.699, 168.320], HIR: [-9.428, 160.055],
+    ROR: [7.367, 134.544], SYD: [-33.946, 151.177], MEL: [-37.669, 144.841], BNE: [-27.384, 153.117], PER: [-31.940, 115.967],
+    ADL: [-34.945, 138.531], CBR: [-35.307, 149.195], OOL: [-28.164, 153.505], HBA: [-42.836, 147.510], DRW: [-12.415, 130.877],
+    ABX: [-36.068, 146.958], ASP: [-23.807, 133.902], ARM: [-30.528, 151.617], BNK: [-28.834, 153.562], BCI: [-23.565, 145.307],
+    BXG: [-36.739, 144.330], BKQ: [-24.428, 145.429], BHQ: [-32.001, 141.472], BME: [-17.945, 122.232], BDB: [-24.904, 152.319],
+    BWT: [-40.999, 145.731], CNS: [-16.886, 145.755], XCH: [-10.451, 105.690], CNJ: [-20.669, 140.504], CCK: [-12.189, 96.834],
+    CFS: [-30.320, 153.116], OOM: [-36.301, 148.974], DPO: [-41.170, 146.430], DBO: [-32.217, 148.575], EMD: [-23.568, 148.179],
+    LEA: [-22.236, 114.089], GET: [-28.796, 114.707], GLT: [-23.870, 151.223], HTI: [-20.358, 148.952], HVB: [-25.319, 152.880],
+    HID: [-10.586, 142.290], KGI: [-30.789, 121.462], KGC: [-35.714, 137.521], KTA: [-20.712, 116.774], LST: [-41.545, 147.214],
+    LRE: [-23.434, 144.280], MKY: [-21.172, 149.180], MQL: [-34.229, 142.086], MOV: [-22.058, 148.077], MRZ: [-29.499, 149.845],
+    ISA: [-20.664, 139.489], NTL: [-32.795, 151.834], ZNE: [-23.418, 119.803], OAG: [-33.382, 149.133], PBO: [-23.171, 117.745],
+    PHE: [-20.378, 118.626], PLO: [-34.605, 135.880], PQQ: [-31.436, 152.863], PPP: [-20.495, 148.552], ROK: [-23.382, 150.475],
+    MCY: [-26.603, 153.091], TMW: [-31.084, 150.847], WTB: [-27.558, 151.793], TSV: [-19.252, 146.765], WGA: [-35.165, 147.466],
+    WEI: [-12.679, 141.925], WYA: [-33.059, 137.514],
+  };
   const AIRPORTS = {};
-  ROWS.forEach(([iata, name, city, country, tz, url, dep, arr]) => { AIRPORTS[iata] = { iata, name, city, country, tz, url: url || '', dep: dep || '', arr: arr || '' }; });
+  ROWS.forEach(([iata, name, city, country, tz, url, dep, arr]) => { const c = COORDS[iata] || []; AIRPORTS[iata] = { iata, name, city, country, tz, url: url || '', dep: dep || '', arr: arr || '', lat: c[0], lon: c[1] }; });
   const api = { AIRPORTS, CHECKED: '2026-11-02' };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.RosterAirports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
