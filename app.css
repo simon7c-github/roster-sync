@@ -387,3 +387,4 @@ textarea { font: inherit; font-family: var(--font-mono); font-size: .85rem; back
 .stay.compact { padding: 6px 11px; font-size: .84rem; color: var(--muted); }
 @media (max-width: 380px) { .tl-row { grid-template-columns: 84px minmax(0, 1fr); } .tl-r { grid-column: 2; } }
 .row .dt b.today-tag { font-size: .6rem; color: #fff; font-weight: 700; }
+.cell .sub.from { font-size: .72rem; font-weight: 700; }

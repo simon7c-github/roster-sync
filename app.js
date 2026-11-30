@@ -402,14 +402,16 @@
     return info;
   }
 
+  // "⤷ SR 11:30–19:25": a call-out recorded in the export itself (stays after later exports, unlike the change marker)
+  const coLine = (d) => { const c = d.calledOut; if (!c) return ''; const sb = c.standby; return `⤷ ${c.code}${sb ? ` ${hm(sb.startMs)}–${hm(sb.endMs)}` : ''}`; };
   function cellHtml(r, d, diff, today) {
     const v = dayView(r, d), ch = diff && diff.days[d.date];
-    const co = d.calledOut ? `<span class="from" title="${esc(`Called out from ${d.calledOut.code}`)}">⤷ from ${esc(d.calledOut.code)}</span>` : '';
-    const was = co || (ch && ch.was && ch.was !== d.code ? `<span class="was">${esc(ch.was)}</span>` : '');
+    const was = ch && ch.was && ch.was !== d.code ? `<span class="was">${esc(ch.was)}</span>` : '';
+    const co = coLine(d);
     const isToday = d.date === today;
     return `<button class="cell k-${v.kind} ${v.pos} ${v.reserve || ''} ${ch ? 'chg chg-' + ch.type : ''} ${isToday ? 'is-today' : ''}" data-date="${d.date}" ${isToday ? 'id="today-cell"' : ''} aria-pressed="${d.date === S.date}" aria-label="${esc(fmtDate(d.date))}${isToday ? ' (today)' : ''} ${esc(v.code)} ${esc(v.line)}">
       <span class="d"><span>${Number(d.date.slice(8))}${isToday ? ' <b class="today-tag">Today</b>' : ''}</span>${was || (d.tripIndex != null ? wxChip(dayWx(r, r.trips[d.tripIndex], d.date)) : '')}</span>
-      <span class="code">${esc(v.code)}</span><span class="sub ${v.mono ? 'mono' : ''}">${esc(v.sub)}</span>${v.sub2 ? `<span class="sub">${esc(v.sub2)}</span>` : ''}
+      <span class="code">${esc(v.code)}</span>${co ? `<span class="sub from">${esc(co)}</span>` : ''}<span class="sub ${v.mono ? 'mono' : ''}">${esc(v.sub)}</span>${v.sub2 && !co ? `<span class="sub">${esc(v.sub2)}</span>` : ''}
       ${ch ? tag(ch.type) : ''}</button>`;
   }
 
@@ -509,7 +511,7 @@
       const v = dayView(r, d), ch = diff && diff.days[d.date], isToday = d.date === today;
       ag += `<button class="row k-${v.kind} ${ch ? 'chg chg-' + ch.type : ''} ${isToday ? 'is-today' : ''}" data-row="${d.date}" ${isToday ? 'id="today-row"' : ''} aria-expanded="${S.openRow === d.date}">
         <span class="dt">${C.DOW_NAMES[C.dowOf(d.date)]}<b>${d.date.slice(8)}</b>${isToday ? '<b class="today-tag">Today</b>' : ''}</span>
-        <span style="min-width:0"><span class="code">${esc(v.code)}</span> ${d.calledOut ? `<span class="from">⤷ from ${esc(d.calledOut.code)}</span>` : ch && ch.was && ch.was !== d.code ? `<span class="was muted" style="text-decoration:line-through;font-size:.8rem">${esc(ch.was)}</span>` : ''}<span class="sub" style="display:block">${esc(v.line)}${v.sub2 && d.tripIndex == null ? ` · ${esc(v.sub2)}` : ''}</span></span>
+        <span style="min-width:0"><span class="code">${esc(v.code)}</span> ${ch && ch.was && ch.was !== d.code ? `<span class="was muted" style="text-decoration:line-through;font-size:.8rem">${esc(ch.was)}</span>` : ''}${d.calledOut ? ` <span class="from">${esc(coLine(d))}</span>` : ''}<span class="sub" style="display:block">${esc(v.line)}${v.sub2 && d.tripIndex == null ? ` · ${esc(v.sub2)}` : ''}</span></span>
         <span class="row-end">${d.tripIndex != null ? wxChip(dayWx(r, r.trips[d.tripIndex], d.date)) : ''}${ch ? tag(ch.type) : ''}</span></button>`;
       if (S.openRow === d.date) ag += `<div class="row-detail">${detail(p, r, diff, d.date, true)}</div>`;
     });
