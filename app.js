@@ -34,7 +34,7 @@
 
   /* ---------- settings (localStorage, best effort) ---------- */
   const DEFAULTS = { clientId: CFG.clientId || '', folder: '', months: 12, reminder: 120, calName: 'Qantas Roster', calId: '', staff: '', lastDrive: '',
-    mealRate: 50, mealCurrency: 'AUD', portRates: '', fx: '', miscSGD: 50, transportSGD: 25, mealsProvided: {}, airportLinks: '',
+    mealRate: 150, mealCurrency: 'AUD', portRates: '', fx: '', miscSGD: 50, transportSGD: 25, mealsProvided: {}, airportLinks: '',
     // v0.5 weather and calendar links
     wxOn: true, wxProfile: 'tropical', wxCustom: { coat: 14, jacket: 22, layer: 26, rain: 40, uv: 8, gust: 40 }, wxTune: 0, wxFeedback: {}, airportCoords: '', calLinks: true };
   // "SYD = https://…" lines from Settings → { SYD: 'https://…' }
@@ -47,6 +47,8 @@
   });
   const settings = Object.assign({}, DEFAULTS, (() => { try { return JSON.parse(localStorage.getItem('rq.settings') || '{}'); } catch (e) { return {}; } })());
   const saveSettings = () => { try { localStorage.setItem('rq.settings', JSON.stringify(settings)); } catch (e) { /* storage blocked */ } };
+  // v0.5.1: the meal default went from AUD 50 to 150 (company rate for Australian layovers). Move devices still on the old default, once.
+  if (!settings.meal150) { if (Number(settings.mealRate) === 50) settings.mealRate = 150; settings.meal150 = true; saveSettings(); }
 
   /* ---------- weather (v0.5) ---------- */
   const W = window.RosterWeather || null;

@@ -561,7 +561,7 @@
   }
 
   /* ---------- allowance estimates (corporate "Pay & Benefits" §2.3–2.5) ---------- */
-  const ALLOWANCE_DEFAULTS = { miscSGD: 50, transportSGD: 25, mealRate: 50, mealCurrency: 'AUD', portRates: {}, fx: null, mealsProvided: {} };
+  const ALLOWANCE_DEFAULTS = { miscSGD: 50, transportSGD: 25, mealRate: 150, mealCurrency: 'AUD', portRates: {}, fx: null, mealsProvided: {} };
   const monthOf = (iso) => iso.slice(0, 7);
   const payDateFor = (month) => { const [y, m] = month.split('-').map(Number); return m === 12 ? `${y + 1}-01-23` : `${y}-${pad(m + 1)}-23`; };
   // Meal allowance for one layover (§2.4)
