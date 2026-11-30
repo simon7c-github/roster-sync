@@ -130,6 +130,16 @@
     r.startDate = r.days[0].date; r.endDate = r.days[r.days.length - 1].date;
     if (r.days.some((d) => DOW_NAMES[dowOf(d.date)][0] !== (rows[r.days.indexOf(d)][6] || '?')))
       warnings.push('Some weekday letters do not match the inferred year — check the export date.');
+    // One roster day per date (v0.5.1). WebCIS lists a second row on a date when a duty is cut short and another
+    // follows, e.g. a call-out from standby: "30/11 SR 1130 1925 1:19" then "30/11 AYI07 1925". The last row is the
+    // day's duty; earlier rows are kept on it as d.prior (their standby times still count as duty).
+    const byDate = [];
+    r.days.forEach((d) => {
+      const last = byDate[byDate.length - 1];
+      if (last && last.date === d.date) { d.prior = (last.prior || []).concat([Object.assign({}, last, { prior: undefined })]); byDate[byDate.length - 1] = d; }
+      else byDate.push(d);
+    });
+    r.days = byDate;
 
     // --- pattern blocks ---
     r.patterns = {};
@@ -197,12 +207,25 @@
       if (n < RESERVE_BLOCK_DAYS) warnings.push(`Reserve block starting ${d.date} runs past the end of this bid period.`);
     });
 
-    // standby duties with times (§4.3, §4.4)
-    r.standbys = [];
+    // Earlier rows on a date (call-outs): classify them; a standby row becomes d.calledOut.
     r.days.forEach((d) => {
-      if (d.kind !== 'standby') return;
+      (d.prior || []).forEach((p) => {
+        const k = codeInfo(p.code);
+        p.kind = k ? k.kind : r.patterns[p.code] ? 'trip' : 'other'; p.info = k || null;
+        if (p.kind === 'other') warnings.push(`Unknown duty code "${p.code}" on ${p.date}.`);
+      });
+      const sb = (d.prior || []).filter((p) => p.kind === 'standby').pop();
+      if (sb) { d.calledOut = sb; sb.callout = true; }
+    });
+
+    // standby duties with times (§4.3, §4.4), including a standby cut short by a call-out
+    r.standbys = [];
+    const sbRows = [];
+    r.days.forEach((d) => { if (d.calledOut) sbRows.push(d.calledOut); if (d.kind === 'standby') sbRows.push(d); });
+    sbRows.forEach((d) => {
       let st, en;
       if (d.info.times === 'file') { st = d.rept; en = d.end; } else { [st, en] = d.info.times; }
+      if (d.callout && d.rept && d.end) { st = d.rept; en = d.end; } // cut short by the call-out: times as listed
       if (!st || !en) { d.standby = null; return; }
       let off = r.baseOff, port = r.base;
       if (d.info.upline) { // port local time: the port of the last arrival before this day
@@ -212,7 +235,7 @@
       const startMs = toUtcMs(d.date, st, off); let endMs = toUtcMs(d.date, en, off);
       if (endMs <= startMs) endMs += 86400000; // crosses midnight
       d.standby = { startMs, endMs, port, off, st, en };
-      r.standbys.push(Object.assign({ date: d.date, code: d.code }, d.standby));
+      r.standbys.push(Object.assign({ date: d.date, code: d.code, callout: !!d.callout }, d.standby));
       if (endMs - startMs > 16 * 3600000) warnings.push(`Standby ${d.code} on ${d.date} is longer than 16 hours.`);
     });
 
@@ -371,6 +394,9 @@
     return periods.sort((a, b) => b.startDate.localeCompare(a.startDate));
   }
 
+  // "Called out from standby SR 11:30–19:25 SIN (credit 1:19)"
+  const calloutText = (p, r) => `Called out from ${p.kind === 'standby' ? 'standby ' : ''}${p.code}${p.standby ? ` ${fmtClock(p.standby.st)}–${fmtClock(p.standby.en)} ${p.standby.port}` : ''}${p.credit ? ` (credit ${p.credit})` : ''}`;
+
   /* ---------- calendar event plan ---------- */
   function eventPlan(roster, opts) {
     opts = opts || {};
@@ -425,9 +451,11 @@
     roster.trips.forEach((t) => {
       const route = t.sectors.map((s) => s.flight).join('/');
       t.dayInfo.forEach((di) => {
+        const co = (roster.days.find((x) => x.date === di.date) || {}).calledOut;
         mk(`D|${di.date}`, Object.assign({
           summary: `${t.pattern} · Day ${di.n}/${di.of}${di.label ? ' · ' + di.label : ''}`,
           description: [`Trip ${t.pattern} (${route}) ${t.startDate} → ${t.endDate}`, `Report ${fmtClock(t.rept)} ${roster.base} · Sign-off ${fmtClock(t.end)} ${roster.base}`, `Credit ${t.credit || '—'} · Bid period ${bid}`]
+            .concat(co ? [calloutText(co, roster)] : [])
             .concat(linkLines(di.date, [...new Set(dayStays(t, di.date, roster.base).map((st) => st.port))], 'day')).join('\n'),
           colorId: COLOR.tripDay, transparency: 'transparent',
         }, allDay(di.date)));
@@ -843,7 +871,7 @@
     return plan;
   }
 
-  const api = { parseRoster, compareRosters, buildLibrary, eventPlan, syncPlan, checkRules, dutiesOf, allowances, mealAmount, payDateFor,
+  const api = { calloutText, parseRoster, compareRosters, buildLibrary, eventPlan, syncPlan, checkRules, dutiesOf, allowances, mealAmount, payDateFor,
     flightLinks, airportLink, nextDuty, airports: airportsDb, AEROLOPA, flightStatsUrl, flightPhase,
     portCoords, parseCoordLines, forecastUrl, typicalUrl, typicalRange, parseForecast, parseTypical, tripStays, dayStays, wxSummary, wxReference, wxProfile, wxTune, wxHints,
     wxPackingLine, wxGroup, weatherSearchUrl, parseDayLink, dayLinkUrl, WX_PROFILES, WX_GROUP_LABEL, WX_HINT_LABEL, WX_ATTRIBUTION, WX_TIERS, WX_TUNE_MAX,

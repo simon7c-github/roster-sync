@@ -404,7 +404,8 @@
 
   function cellHtml(r, d, diff, today) {
     const v = dayView(r, d), ch = diff && diff.days[d.date];
-    const was = ch && ch.was && ch.was !== d.code ? `<span class="was">${esc(ch.was)}</span>` : '';
+    const co = d.calledOut ? `<span class="from" title="${esc(`Called out from ${d.calledOut.code}`)}">⤷ from ${esc(d.calledOut.code)}</span>` : '';
+    const was = co || (ch && ch.was && ch.was !== d.code ? `<span class="was">${esc(ch.was)}</span>` : '');
     const isToday = d.date === today;
     return `<button class="cell k-${v.kind} ${v.pos} ${v.reserve || ''} ${ch ? 'chg chg-' + ch.type : ''} ${isToday ? 'is-today' : ''}" data-date="${d.date}" ${isToday ? 'id="today-cell"' : ''} aria-pressed="${d.date === S.date}" aria-label="${esc(fmtDate(d.date))}${isToday ? ' (today)' : ''} ${esc(v.code)} ${esc(v.line)}">
       <span class="d"><span>${Number(d.date.slice(8))}${isToday ? ' <b class="today-tag">Today</b>' : ''}</span>${was || (d.tripIndex != null ? wxChip(dayWx(r, r.trips[d.tripIndex], d.date)) : '')}</span>
@@ -447,7 +448,7 @@
     const now = Date.now(), nd = C.nextDuty(rosters, now);
     const t = nd.today;
     let todayLine = '';
-    if (t && t.day) { const info = t.day.info; todayLine = `<b>${esc(t.day.code)}</b> ${esc(info ? info.label : t.day.kind === 'trip' ? `on trip ${t.day.code}` : '')}${t.day.reserve ? ` · reserve block day ${t.day.reserve.n}/${t.day.reserve.of}` : ''}`; }
+    if (t && t.day) { const info = t.day.info; todayLine = `<b>${esc(t.day.code)}</b> ${esc(info ? info.label : t.day.kind === 'trip' ? `on trip ${t.day.code}` : '')}${t.day.calledOut ? ` · called out from ${esc(t.day.calledOut.code)}` : ''}${t.day.reserve ? ` · reserve block day ${t.day.reserve.n}/${t.day.reserve.of}` : ''}`; }
     else if (t) todayLine = 'Not in a loaded bid period';
     const d = nd.current || nd.next;
     let body = '';
@@ -508,7 +509,7 @@
       const v = dayView(r, d), ch = diff && diff.days[d.date], isToday = d.date === today;
       ag += `<button class="row k-${v.kind} ${ch ? 'chg chg-' + ch.type : ''} ${isToday ? 'is-today' : ''}" data-row="${d.date}" ${isToday ? 'id="today-row"' : ''} aria-expanded="${S.openRow === d.date}">
         <span class="dt">${C.DOW_NAMES[C.dowOf(d.date)]}<b>${d.date.slice(8)}</b>${isToday ? '<b class="today-tag">Today</b>' : ''}</span>
-        <span style="min-width:0"><span class="code">${esc(v.code)}</span> ${ch && ch.was && ch.was !== d.code ? `<span class="was muted" style="text-decoration:line-through;font-size:.8rem">${esc(ch.was)}</span>` : ''}<span class="sub" style="display:block">${esc(v.line)}${v.sub2 && d.tripIndex == null ? ` · ${esc(v.sub2)}` : ''}</span></span>
+        <span style="min-width:0"><span class="code">${esc(v.code)}</span> ${d.calledOut ? `<span class="from">⤷ from ${esc(d.calledOut.code)}</span>` : ch && ch.was && ch.was !== d.code ? `<span class="was muted" style="text-decoration:line-through;font-size:.8rem">${esc(ch.was)}</span>` : ''}<span class="sub" style="display:block">${esc(v.line)}${v.sub2 && d.tripIndex == null ? ` · ${esc(v.sub2)}` : ''}</span></span>
         <span class="row-end">${d.tripIndex != null ? wxChip(dayWx(r, r.trips[d.tripIndex], d.date)) : ''}${ch ? tag(ch.type) : ''}</span></button>`;
       if (S.openRow === d.date) ag += `<div class="row-detail">${detail(p, r, diff, d.date, true)}</div>`;
     });
@@ -552,17 +553,44 @@
     const changed = (lab) => tc && tc.fields.find((f) => f.label === lab);
     const was = (lab) => { const c = changed(lab); return c ? `<span class="del">${esc(c.from)}</span> ` : ''; };
     const di = t.dayInfo.find((x) => x.date === date);
-    h += `<p style="margin:0 0 4px"><b>${esc(t.pattern)}</b> · day ${di.n} of ${di.of} · ${esc(di.label)}</p>`;
+    // v0.5.1 layout: trip summary, a timeline of the trip's days (this day highlighted), then only this day's stay and flights.
+    h += `<p class="trip-line"><b>${esc(t.pattern)}</b> · day ${di.n} of ${di.of} · ${esc(fmtDate(t.startDate))} – ${esc(fmtDate(t.endDate))} · credit ${was('Credit')}${esc(t.credit || '—')}${t.detail ? ` · ${esc(t.detail)}` : ''}</p>`;
     if (tc) h += `<p class="note" style="margin:0 0 6px">${tag(tc.type)} since the previous export${tc.type === 'renamed' ? ` (was ${esc(tc.old.pattern)})` : ''}.</p>`;
-    h += `<dl class="kv"><dt>Trip</dt><dd>${esc(fmtDate(t.startDate))} – ${esc(fmtDate(t.endDate))}</dd><dt>Credit</dt><dd>${was('Credit')}${esc(t.credit || '—')}</dd>${t.detail ? `<dt>Detail</dt><dd>${esc(t.detail)}</dd>` : ''}</dl>`;
-    h += '<div class="secs">' + t.sectors.map((s, i) => {
-      const fl = changed(`Sector ${i + 1} flight`);
+    if (d.calledOut) {
+      const co = d.calledOut, sb = co.standby;
+      h += `<div class="callout"><span class="from">⤷ Called out</span> from ${co.kind === 'standby' ? 'standby ' : ''}<b>${esc(co.code)}</b>${sb ? `<dl class="kv"><dt>Standby</dt><dd>${when(sb.startMs, sb.off, sb.port, BO, B, true)} – ${esc(hm(sb.endMs))}</dd>${co.credit ? `<dt>Credit</dt><dd>${esc(co.credit)}</dd>` : ''}</dl>` : ''}</div>`;
+    }
+    const nav = inline ? 'data-tl' : 'data-date';
+    h += `<div class="tl" aria-label="Days of ${esc(t.pattern)}">${t.dayInfo.map((x) => {
+      const dep = t.sectors.find((s) => s.depDate === x.date), on = x.date === date;
+      return `<button class="tl-row ${on ? 'on' : ''}" ${nav}="${x.date}" ${on ? 'aria-current="date"' : ''}><span class="tl-d">Day ${x.n}<b>${esc(fmtDate(x.date))}</b></span><span class="tl-l">${esc(x.label)}</span><span class="tl-r">${dep ? `${esc(dep.flight)} rpt ${esc(hm(dep.reportMs))}` : ''}</span></button>`;
+    }).join('')}</div>`;
+    h += `<h4 class="this-day">This day · ${esc(fmtDate(date, 'long'))}</h4>`;
+    const stays = C.tripStays(t, B), deps = t.sectors.filter((s) => s.depDate === date);
+    const stayCard = (st) => {
+      const nx = t.sectors[st.sector + 1], lay = st.kind === 'layover';
+      return `<div class="stay"><b>${esc(st.port)} ${lay ? `layover ${esc(C.minToHhmm(Math.round((st.toMs - st.fromMs) / 60000)))}` : 'turnaround'}</b>
+        <dl class="kv"><dt>${lay ? 'Signed off' : 'Arrived'}</dt><dd>${when(st.fromMs, st.off, st.port, BO, B, true)}</dd>${nx ? `<dt>Next report</dt><dd>${when(nx.reportMs, nx.depOff, nx.from, BO, B, true)}</dd>` : ''}</dl>
+        <span class="note">After ${esc(st.flight)}${nx ? ` · next ${esc(nx.flight)} ${esc(nx.from)}→${esc(nx.to)}` : ''}</span></div>`;
+    };
+    const secCard = (s) => {
+      const i = s.idx, fl = changed(`Sector ${i + 1} flight`);
       const row = (lab, ms, off, port, chLab) => `<dt>${lab}</dt><dd>${chLab ? was(chLab) : ''}${when(ms, off, port, BO, B, true)}</dd>`;
-      return `<div class="sec ${s.depDate === date || s.arrDate === date ? 'on-day' : ''}"><span><span class="fl">${fl ? `<span class="del">${esc(fl.from)}</span> ` : ''}${esc(s.flight)}</span>${s.positioning ? '<span class="pflag" title="Positioning (paxing)">Positioning</span>' : ''}</span><span class="rt">${esc(s.from)}→${esc(s.to)}</span>
+      return `<div class="sec"><span><span class="fl">${fl ? `<span class="del">${esc(fl.from)}</span> ` : ''}${esc(s.flight)}</span>${s.positioning ? '<span class="pflag" title="Positioning (paxing)">Positioning</span>' : ''}</span><span class="rt">${esc(s.from)}→${esc(s.to)}</span>
         <dl class="kv sec-kv">${row('Report', s.reportMs, s.depOff, s.from, `${s.flight} report`)}${row('Departs', s.depMs, s.depOff, s.from, `${s.flight} departs`)}${row('Arrives', s.arrMs, s.arrOff, s.to, `${s.flight} arrives`)}${row('Sign-off', s.signOffMs, s.arrOff, s.to)}
         ${s.dutyHours ? `<dt>Duty</dt><dd>${esc(s.dutyHours)}</dd>` : ''}</dl>
-        ${s.layoverMin != null ? `<span class="layover">${esc(s.to)} layover ${esc(C.minToHhmm(s.layoverMin))}</span>` : ''}${linksHtml(s)}</div>`;
-    }).join('') + '</div>';
+        ${s.layoverMin != null ? `<span class="layover">Then ${esc(s.to)} layover ${esc(C.minToHhmm(s.layoverMin))}</span>` : ''}${linksHtml(s)}</div>`;
+    };
+    h += '<div class="secs">';
+    if (deps.length) {
+      const prev = t.sectors[deps[0].idx - 1], st = prev && stays.find((x) => x.sector === prev.idx);
+      if (st && prev.arrDate < date) h += `<div class="stay compact">${esc(st.port)} ${st.kind === 'layover' ? 'layover' : 'turnaround'} since ${when(st.fromMs, st.off, st.port, BO, B, true)}</div>`;
+      h += deps.map(secCard).join('');
+    } else {
+      const here = C.dayStays(t, date, B);
+      h += here.length ? here.map(stayCard).join('') : t.sectors.filter((s) => s.arrDate === date).map(secCard).join('');
+    }
+    h += '</div>';
     h += wxSection(r, t, date);
     h += resLine;
     return h;
@@ -587,7 +615,7 @@
       const t = c.new || c.old;
       const title = c.type === 'renamed' ? `${c.old.pattern} → ${c.new.pattern}` : t.pattern;
       const body = c.type === 'removed' ? `<p class="note">Trip no longer on the roster. ${esc(t.sectors.map((s) => s.flight).join('/'))} · report ${fc(t.rept)}.</p>${replacement(p.exports[b], t)}`
-        : c.type === 'added' ? `<p class="note">New trip. ${esc(t.sectors.map((s) => `${s.flight} ${s.from}→${s.to} ${fc(s.depLst)}`).join(' · '))}</p>`
+        : c.type === 'added' ? `<p class="note">New trip. ${esc(t.sectors.map((s) => `${s.flight} ${s.from}→${s.to} ${fc(s.depLst)}`).join(' · '))}</p>${(() => { const co = (p.exports[b].days.find((d) => d.date === t.startDate) || {}).calledOut; return co ? `<p class="note">${esc(C.calloutText(co, p.exports[b]))}.</p>` : ''; })()}`
         : `<div class="scroll-x"><table class="ftab"><tbody>${c.fields.map((f) => `<tr><td>${esc(f.label)}</td><td><span class="del">${esc(f.from)}</span> → <span class="ins">${esc(f.to)}</span></td></tr>`).join('')}</tbody></table></div>`;
       html += `<div class="card chg-${c.type}"><div class="card-head">${tag(c.type)}<h3>${esc(title)}</h3><span class="muted mono" style="font-size:.85rem">${esc(fmtDate(t.startDate))} – ${esc(fmtDate(t.endDate))}</span>
         <button class="btn small" data-goto="${t.startDate}" style="margin-left:auto" ${c.type === 'removed' && b !== n - 1 ? 'disabled' : ''}>Show on roster</button></div>${body}</div>`;
@@ -779,7 +807,8 @@
     if (fb) { const v = fb.dataset.wxfb, k = v.slice(0, v.lastIndexOf('|')), c = v.slice(v.lastIndexOf('|') + 1);
       if (!settings.wxFeedback[k]) { settings.wxFeedback = Object.assign({}, settings.wxFeedback, { [k]: c }); settings.wxTune = C.wxTune(settings.wxTune, c); saveSettings(); render(); toast(c === 'right' ? 'Thanks. Limits unchanged.' : `Thanks. Your limits are now ${settings.wxTune > 0 ? '+' : ''}${settings.wxTune}°.`); }
       return; }
-    const b = ev.target.closest('[data-view],[data-date],[data-row],[data-act],[data-goto],[data-hist],[data-asof]'); if (!b) return;
+    const b = ev.target.closest('[data-view],[data-date],[data-tl],[data-row],[data-act],[data-goto],[data-hist],[data-asof]'); if (!b) return;
+    if (b.dataset.tl) { S.date = b.dataset.tl; S.openRow = b.dataset.tl; render(); const el = document.querySelector(`.row[data-row="${S.date}"]`); if (el && el.offsetParent !== null && el.scrollIntoView) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
     if (b.dataset.view) { S.view = b.dataset.view; S.sheet = false; render(); window.scrollTo(0, 0); return; }
     if (b.dataset.date) { S.date = b.dataset.date; S.sheet = true; render(); return; }
     if (b.dataset.row) { S.openRow = S.openRow === b.dataset.row ? null : b.dataset.row; render(); return; }
